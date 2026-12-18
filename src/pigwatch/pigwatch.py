@@ -1,22 +1,48 @@
-import argparse
 import json
 import os
+import shlex
 import sqlite3
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Thread
 from urllib.request import Request, urlopen
 
 import cv2
+import rich_click as click
 
 from pigwatch.coats import load_profiles
-from pigwatch.houses import detect, library
 from pigwatch.lastseen import LastSeen
+from pigwatch.log import configure_logging, logger
 from pigwatch.paths import CONFIG, IMAGES, ROOT, VIDEOS
 
-LIMIT = float(os.getenv("MAX_HOURS", "24"))
 DB = ROOT / "pads.sqlite3"
+
+
+def load_settings(path):
+    if not path.is_file():
+        return
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        key, sep, value = line.partition("=")
+        key = key.strip().removeprefix("export ").strip()
+        if not sep or key not in {"RTSP_URL", "HA_URL", "HA_TOKEN", "MAX_HOURS"} or key in os.environ:
+            continue
+        try:
+            fields = shlex.split(value, comments=True)
+        except ValueError:
+            raise click.ClickException(f"Invalid quoting in {path} line {number}") from None
+        if len(fields) > 1:
+            raise click.ClickException(f"Quote the value of {key} in {path} line {number}")
+        if fields:
+            os.environ[key] = fields[0]
+
+
+def max_hours():
+    try:
+        return float(os.getenv("MAX_HOURS", "24"))
+    except ValueError:
+        raise click.ClickException("MAX_HOURS must be a number") from None
 
 
 def connect(path=DB):
@@ -31,7 +57,9 @@ def connect(path=DB):
     return db
 
 
-def update(db, t, elapsed, actions=(), limit=LIMIT, sightings=None):
+def update(db, t, elapsed, actions=(), limit=None, sightings=None):
+    if limit is None:
+        limit = max_hours()
     with db:
         if sightings is not None:
             db.executemany("INSERT OR REPLACE INTO sightings VALUES(?,?,?,?,?,?,?)", sightings)
@@ -50,7 +78,7 @@ def update(db, t, elapsed, actions=(), limit=LIMIT, sightings=None):
                 n = int(action[4:])
             db.execute("UPDATE pads SET n=? WHERE h=?", (n, h))
             db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (t, h, action, n, seconds / 3600))
-            print(round(t, 3), h, action, n, flush=True)
+            logger.info("%.3f %s %s %s", t, h, action, n)
         db.execute("UPDATE pads SET alert='pending' WHERE seconds>=? AND alert='armed'", (limit * 3600,))
 
 
@@ -69,7 +97,7 @@ def deliver(db):
         try:
             notify(h, seconds / 3600)
         except Exception as error:
-            print("HA delivery failed", type(error).__name__, flush=True)
+            logger.error("HA delivery failed for H%s (%s)", h, type(error).__name__)
         else:
             with db:
                 db.execute("UPDATE pads SET alert='sent' WHERE h=? AND alert='pending'", (h,))
@@ -107,7 +135,7 @@ def monitor(specs):
         while True:
             ok, frame = cap.read()
             if not ok:
-                print("Stream unavailable, retrying in 5 s", flush=True)
+                logger.warning("Stream unavailable, retrying in 5 s")
                 break
             now, t = time.monotonic(), time.time()
             if previous is None or now - previous > 2:
@@ -127,14 +155,16 @@ def monitor(specs):
 
 
 def replay(specs, filename, counts):
+    from pigwatch.houses import detect, library
+
     cap = cv2.VideoCapture(filename)
     if not cap.isOpened():
-        raise SystemExit("Cannot read clip")
+        raise click.ClickException("Cannot read clip")
     fps = cap.get(cv2.CAP_PROP_FPS) or 15
     VIDEOS.mkdir(parents=True, exist_ok=True)
     output = cv2.VideoWriter(str(VIDEOS / "review.avi"), cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 360))
     if not output.isOpened():
-        raise SystemExit("Cannot write review.avi")
+        raise click.ClickException("Cannot write review.avi")
     vision = None
     db = connect(":memory:")
     update(db, 0, 0, [(i, f"set={n}") for i, n in enumerate(counts, 1)])
@@ -150,7 +180,7 @@ def replay(specs, filename, counts):
                 view = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
                 boxes = detect(view, library())
                 if len(boxes) != 3:
-                    print("House layout unresolved. Showing pigs without inferring entries.")
+                    logger.warning("House layout unresolved. Showing pigs without inferring entries.")
                     boxes = {}
                 # Coat centers can still be just outside a house when the pig disappears.
                 areas = [dict(house=h, box=[x - 6, y - 6, w + 12, d + 12]) for h, (x, y, w, d) in boxes.items()]
@@ -180,7 +210,7 @@ def replay(specs, filename, counts):
         update(db, previous + tail, tail)
     output.release()
     cap.release()
-    print("Frames with 0, 1, 2, 3 visible tracks", histogram)
+    logger.info("Frames with 0, 1, 2, 3 visible tracks %s", histogram)
     show(db, True)
     totals = db.execute("SELECT n,seconds FROM pads ORDER BY h").fetchall()
     db.close()
@@ -194,85 +224,151 @@ def show(db, replaying=False):
             when = f"{seen:.2f}s" if replaying else datetime.fromtimestamp(seen, timezone.utc).isoformat()
         area = f"H{h}" if h else "outside house areas"
         age = "" if replaying else f" (tracker updated {time.time() - updated:.0f}s ago)"
-        print(f"Track {i} {state} | {area} | {x},{y} at {when}{age}")
+        logger.info(f"Track {i} {state} | {area} | {x},{y} at {when}{age}")
     for h, n, seconds, alert in db.execute("SELECT * FROM pads ORDER BY h"):
         detail = f"   {seconds:.3f} pig-seconds" if replaying else ""
-        print(f"House {h}   {n} inside   {seconds / 3600:.4f} / {LIMIT:g} pig-hours   {alert}{detail}")
+        logger.info(f"House {h}   {n} inside   {seconds / 3600:.4f} / {max_hours():g} pig-hours   {alert}{detail}")
 
 
+@click.group(context_settings={"help_option_names": ["-h", "--help"]})
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices="snapshot record run replay status history reset set test-ha".split())
-    parser.add_argument("args", nargs="*")
-    parser.add_argument("--inside", nargs=3, type=int, default=[0, 0, 0])
-    parser.add_argument("--coats", action="store_true")
-    parser.add_argument("--infrared", action="store_true")
-    parser.add_argument("--profiles", type=Path)
-    args = parser.parse_args()
-    if args.infrared or args.profiles:
-        args.coats = True
-    cmd = args.command
-    if cmd == "snapshot":
-        cap = camera()
+    """Track guinea pig occupancy and pad usage."""
+    configure_logging()
+    load_settings(ROOT / "settings.env")
+
+
+def require_settings(*keys):
+    for key in keys:
+        if not os.getenv(key):
+            raise click.UsageError(f"Set {key} in settings.env or export it in your shell")
+
+
+@main.command()
+def snapshot():
+    """Save a camera frame to data/images/camera.jpg."""
+    require_settings("RTSP_URL")
+    cap = camera()
+    try:
         ok, frame = cap.read()
+    finally:
         cap.release()
-        if not ok or not cv2.imwrite(str(IMAGES / "camera.jpg"), cv2.resize(frame, (640, 360))):
-            raise SystemExit("Snapshot failed")
-    elif cmd == "record":
-        cap = camera()
-        fps = cap.get(cv2.CAP_PROP_FPS) or 15
-        VIDEOS.mkdir(parents=True, exist_ok=True)
-        name = str(VIDEOS / time.strftime("clip-%Y%m%d-%H%M%S.avi"))
-        output = cv2.VideoWriter(name, cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 360))
+    path = IMAGES / "camera.jpg"
+    if not ok or not cv2.imwrite(str(path), cv2.resize(frame, (640, 360))):
+        raise click.ClickException("Snapshot failed")
+    logger.info("Saved %s", path)
+
+
+@main.command()
+@click.argument("seconds", type=float)
+def record(seconds):
+    """Record a camera clip for SECONDS."""
+    require_settings("RTSP_URL")
+    VIDEOS.mkdir(parents=True, exist_ok=True)
+    name = str(VIDEOS / time.strftime("clip-%Y%m%d-%H%M%S.avi"))
+    cap = camera()
+    fps = cap.get(cv2.CAP_PROP_FPS) or 15
+    output = cv2.VideoWriter(name, cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 360))
+    try:
         if not output.isOpened():
-            raise SystemExit("Cannot create recording")
-        try:
-            for _ in range(round(fps * float(args.args[0]))):
-                ok, frame = cap.read()
-                if not ok:
-                    raise SystemExit("Recording interrupted")
-                output.write(cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA))
-        finally:
-            output.release()
-            cap.release()
-            print(name)
-    elif cmd == "test-ha":
-        notify(0, 0)
-    elif cmd in ("run", "replay"):
-        config = CONFIG / "areas.json"
-        specs = json.loads(config.read_text()) if config.exists() else {}
-        if cmd == "replay" and not specs:
-            print("No areas.json found. Using coat matching and detecting houses in the first frame.")
-            args.coats = True
-        if args.coats:
-            if cmd == "run":
-                parser.error("Coat samples are currently for replay only")
-            sample = json.loads((CONFIG / "config.json").read_text())
-            profiles = args.profiles or (CONFIG / "pigs.json")
-            if profiles.exists() or args.profiles or args.infrared:
-                if not profiles.exists():
-                    parser.error(f"Export {profiles} from teach_pigs.html first")
-                sample = load_profiles(sample, profiles, args.infrared)
-            if specs:
-                sample["areas"] = specs["areas"]
-                sample["delay"] = specs.get("delay", 2)
-            specs = sample
-        if cmd == "run":
-            if not specs.get("references") or not specs.get("areas"):
-                parser.error("Live tracking requires data/config/areas.json with house areas and empty references")
-            monitor(specs)
-        else:
-            replay(specs, args.args[0], args.inside)
-    else:
-        db = connect()
-        if cmd == "history":
-            for t, h, action, n, hours in db.execute("SELECT * FROM events ORDER BY rowid DESC LIMIT 100"):
-                print(datetime.fromtimestamp(t, timezone.utc).isoformat(), h, action, n, round(hours, 4))
-        elif cmd in ("set", "reset"):
-            h = int(args.args[0])
-            action = "reset" if cmd == "reset" else f"set={int(args.args[1])}"
-            update(db, time.time(), 0, [(h, action)])
+            raise click.ClickException("Cannot create recording")
+        for _ in range(round(fps * seconds)):
+            ok, frame = cap.read()
+            if not ok:
+                raise click.ClickException("Recording interrupted")
+            output.write(cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA))
+    finally:
+        output.release()
+        cap.release()
+    logger.info("Saved %s", name)
+
+
+@main.command()
+def test_ha():
+    """Send a test notification to Home Assistant."""
+    require_settings("HA_URL", "HA_TOKEN")
+    notify(0, 0)
+    logger.info("Sent Home Assistant test notification")
+
+
+def read_areas():
+    config = CONFIG / "areas.json"
+    return json.loads(config.read_text()) if config.exists() else {}
+
+
+@main.command()
+def run():
+    """Monitor the live camera and send pad notifications."""
+    require_settings("RTSP_URL", "HA_URL", "HA_TOKEN")
+    specs = read_areas()
+    if not specs.get("references") or not specs.get("areas"):
+        raise click.UsageError("Live tracking requires data/config/areas.json with house areas and empty references")
+    monitor(specs)
+
+
+@main.command("replay")
+@click.argument("filename", type=click.Path(exists=True, dir_okay=False))
+@click.option("--inside", nargs=3, type=int, default=(0, 0, 0), help="Initial counts for H1, H2 and H3.")
+@click.option("--coats", is_flag=True, help="Use coat matching instead of the empty background.")
+@click.option("--infrared", is_flag=True, help="Match infrared coat examples.")
+@click.option(
+    "--profiles",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Load coat examples from a profiles JSON file.",
+)
+def replay_command(filename, inside, coats, infrared, profiles):
+    """Analyze a recording offline and write data/videos/review.avi."""
+    specs = read_areas()
+    if not specs:
+        logger.info("No areas.json found. Using coat matching and detecting houses in the first frame.")
+    if coats or infrared or profiles or not specs:
+        sample = json.loads((CONFIG / "config.json").read_text())
+        profiles = profiles or CONFIG / "pigs.json"
+        if profiles.exists():
+            sample = load_profiles(sample, profiles, infrared)
+        elif infrared:
+            raise click.UsageError(f"Export {profiles} from teach_pigs.html first")
+        if specs:
+            sample["areas"] = specs["areas"]
+            sample["delay"] = specs.get("delay", 2)
+        specs = sample
+    replay(specs, filename, inside)
+
+
+@main.command()
+def status():
+    """Show the latest tracks, occupancy and pad usage."""
+    with closing(connect()) as db:
         show(db)
+
+
+@main.command()
+def history():
+    """Show the 100 latest events in UTC and current status."""
+    with closing(connect()) as db:
+        for t, h, action, n, hours in db.execute("SELECT * FROM events ORDER BY rowid DESC LIMIT 100"):
+            logger.info("%s %s %s %s %.4f", datetime.fromtimestamp(t, timezone.utc).isoformat(), h, action, n, hours)
+        show(db)
+
+
+def change_pad(house, action):
+    with closing(connect()) as db:
+        update(db, time.time(), 0, [(house, action)])
+        show(db)
+
+
+@main.command()
+@click.argument("house", type=int)
+def reset(house):
+    """Reset pad usage for HOUSE while keeping its occupancy."""
+    change_pad(house, "reset")
+
+
+@main.command("set")
+@click.argument("house", type=int)
+@click.argument("count", type=int)
+def set_count(house, count):
+    """Set the current occupancy of HOUSE to COUNT."""
+    change_pad(house, f"set={count}")
 
 
 if __name__ == "__main__":

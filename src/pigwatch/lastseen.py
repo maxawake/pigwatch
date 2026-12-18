@@ -170,6 +170,9 @@ class LastSeen:
             cv2.rectangle(view, (a, b), (a + w, b + h), (50, 230, 120), 2)
             label = name or "Pig"
             y = max(15, b - 4)
+            if any(x < a + w and a < x + width and top < b and top + height > y - 12
+                   for x, top, width, height in boxes):
+                y = min(view.shape[0] - 4, b + h + 16)
             cv2.putText(view, label, (a, y), 0, 0.45, (0, 0, 0), 3, cv2.LINE_AA)
             cv2.putText(view, label, (a, y), 0, 0.45, (50, 255, 140), 1, cv2.LINE_AA)
         if len(points) > 3:

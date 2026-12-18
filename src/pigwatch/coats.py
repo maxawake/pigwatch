@@ -6,6 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from pigwatch.log import logger
 from pigwatch.paths import IMAGES
 
 
@@ -15,7 +16,7 @@ def load_profiles(config, path, infrared=False):
     profiles = []
     for pig, settings in zip(data["pigs"], config["coats"], strict=True):
         if not pig[key]:
-            print(f"No {key} examples for {pig['name']}. Skipping this profile.")
+            logger.warning(f"No {key} examples for {pig['name']}. Skipping this profile.")
             continue
         profiles.append(dict(name=pig["name"], images=pig[key], local=settings["local"], **{"global": settings["global"]}))
     if not profiles:
@@ -44,6 +45,16 @@ def match(frame, patch, cage, prev):
     return sqrt(max(error, 0) / patch.size), (a+u, b+v, pw, ph)
 
 
+def duplicate(point, height, fresh, error, accepted):
+    for other, other_height in accepted:
+        # Distinct patches can be close when one pig stands behind another.
+        separated = abs(point[1] - other[1]) >= (height + other_height) / 2
+        radius = 26 if fresh and not (separated and error < 0.6) else 18
+        if dist(point, other) < radius:
+            return True
+    return False
+
+
 class Coats:
     def __init__(self, config):
         self.cage = config.get("cage", [20, 72, 590, 176])
@@ -70,14 +81,14 @@ class Coats:
             else:
                 self.previous[i] = None
         boxes = []
-        points = []
+        accepted = []
         # A second patch on an already tracked coat can look like another pig.
-        for fresh, _, i, point, box in sorted(found):
-            if any(dist(point, q) < (26 if fresh else 18) for q in points):
+        for fresh, error, i, point, box in sorted(found):
+            if duplicate(point, box[3], fresh, error, accepted):
                 self.previous[i] = None
                 continue
             self.previous[i] = point
-            points.append(point)
+            accepted.append((point, box[3]))
             boxes.append(box)
             self.labels[box] = self.samples[i][3]
         return boxes

@@ -1,4 +1,3 @@
-import argparse
 import json
 from itertools import combinations
 from math import dist
@@ -7,14 +6,16 @@ from uuid import uuid4
 
 import cv2
 import numpy as np
+import rich_click as click
 
+from pigwatch.log import configure_logging, logger
 from pigwatch.paths import CONFIG, IMAGES, VIEWS
 
 
 def read_image(path):
     frame = cv2.imread(str(path))
     if frame is None:
-        raise SystemExit(f"Cannot open {path}")
+        raise click.ClickException(f"Cannot open {path}")
     return cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
 
 
@@ -58,13 +59,13 @@ def detect(frame, library):
         box, score = locate(frame, library[house])
         if box:
             result[house] = box
-        print(f"H{house}   {score:.3f}   {box or 'unresolved'}")
+        logger.info(f"H{house}   {score:.3f}   {box or 'unresolved'}")
     for a, b in combinations(list(result), 2):
         x, y, w, h = result[a]
         u, v, s, t = result[b]
         area = max(0, min(x+w, u+s)-max(x, u)) * max(0, min(y+h, v+t)-max(y, v))
         if area > 0.4 * min(w*h, s*t):
-            print(f"H{a} and H{b} conflict")
+            logger.warning(f"H{a} and H{b} conflict")
             return {}
     return result
 
@@ -80,7 +81,7 @@ def teach(frame, areas):
         path = VIEWS / f"H{entry['house']}_{uuid4().hex[:8]}.png"
         if not cv2.imwrite(str(path), frame[y:y+h, x:x+w]):
             raise OSError(path)
-        print("Added", path)
+        logger.info("Added %s", path)
 
 
 def configure(frame, boxes):
@@ -94,18 +95,20 @@ def configure(frame, boxes):
     if target.exists():
         target.replace(CONFIG / f"areas-{uuid4().hex[:8]}.bak")
     target.write_text(json.dumps(settings, indent=2))
-    print("Saved", target, "and", IMAGES / name)
+    logger.info("Saved %s and %s", target, IMAGES / name)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("image")
-    parser.add_argument("--teach", metavar="MARKS")
-    parser.add_argument("--apply", action="store_true")
-    args = parser.parse_args()
-    frame = read_image(args.image)
-    if args.teach:
-        teach(frame, json.loads(Path(args.teach).read_text())["areas"])
+@click.command(context_settings={"help_option_names": ["-h", "--help"]})
+@click.argument("image", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--teach", "marks", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+              help="Add house templates using a marks JSON file.")
+@click.option("--apply", is_flag=True, help="Save the detected areas and the empty reference image.")
+def main(image, marks, apply):
+    """Locate houses and write a preview to data/images/house-map.jpg."""
+    configure_logging()
+    frame = read_image(image)
+    if marks:
+        teach(frame, json.loads(marks.read_text())["areas"])
     boxes = detect(frame, library())
     preview = cv2.resize(frame, (1280, 720))
     for house, box in boxes.items():
@@ -117,8 +120,8 @@ def main():
     if not cv2.imwrite(str(IMAGES / "house-map.jpg"), preview):
         raise OSError(IMAGES / "house-map.jpg")
     if len(boxes) != 3:
-        raise SystemExit("Layout unresolved. Existing settings unchanged. Teach a new view or inspect house-map.jpg.")
-    if args.apply:
+        raise click.ClickException("Layout unresolved. Settings unchanged. Teach a new view or inspect house-map.jpg.")
+    if apply:
         configure(frame, boxes)
 
 

@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,11 +6,55 @@ from unittest.mock import patch
 
 import cv2
 import numpy as np
+from click.testing import CliRunner
 
 import pigwatch.pigwatch as app
 
 
 class Test(unittest.TestCase):
+    @patch.dict(os.environ, {"HA_URL": "http://override"}, clear=True)
+    def test_settings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.env"
+            path.write_text("RTSP_URL='rtsp://camera/stream?a=b'\nHA_URL=http://default\nMAX_HOURS=2.5 # test\n")
+            app.load_settings(path)
+        self.assertEqual(os.environ["RTSP_URL"], "rtsp://camera/stream?a=b")
+        self.assertEqual(os.environ["HA_URL"], "http://override")
+        self.assertEqual(app.max_hours(), 2.5)
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_missing_camera_settings(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(app, "ROOT", Path(folder)):
+            result = CliRunner().invoke(app.main, ["snapshot"])
+        self.assertEqual(result.exit_code, 2)
+        self.assertIn("RTSP_URL", result.output)
+
+    @patch.object(app, "load_settings")
+    @patch.object(app, "replay")
+    def test_replay_cli(self, replay, settings):
+        with tempfile.TemporaryDirectory() as folder, patch.object(app, "CONFIG", Path(folder)):
+            clip = Path(folder) / "clip.avi"
+            clip.touch()
+            (Path(folder) / "config.json").write_text('{"coats": []}')
+            args = ["replay", str(clip), "--coats", "--inside", "1", "0", "0"]
+            result = CliRunner().invoke(app.main, args)
+        self.assertEqual(result.exit_code, 0, result.output)
+        replay.assert_called_once_with({"coats": []}, str(clip), (1, 0, 0))
+        self.assertIn("INFO", result.output)
+        self.assertEqual(result.output.count("No areas.json"), 1)
+
+    @patch.object(app, "load_settings")
+    def test_pad_commands(self, settings):
+        runner = CliRunner()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "pads.sqlite3"
+            connect = app.connect
+            with patch.object(app, "connect", side_effect=lambda: connect(path)):
+                for command in (["set", "2", "1"], ["reset", "2"], ["history"], ["status"]):
+                    result = runner.invoke(app.main, command)
+                    self.assertEqual(result.exit_code, 0, result.output)
+                    self.assertIn("House 2   1 inside", result.output)
+
     @patch("cv2.VideoWriter")
     @patch("cv2.VideoCapture")
     @patch("pigwatch.pigwatch.LastSeen")

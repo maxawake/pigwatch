@@ -20,7 +20,13 @@
         "loki-175.png",
         "loki-040.png",
         "loki-136.png",
-        "loki-111.png"
+        "loki-111.png",
+        "loki-partial.png",
+        "loki-partial-side.png",
+        "loki-partial-back.png",
+        "loki-partial-turn.png",
+        "loki-partial-left.png",
+        "loki-partial-right.png"
       ]
     },
     {
@@ -28,7 +34,8 @@
       "local": 33,
       "global": 18,
       "extra": [
-        "dolly-side.png"
+        "dolly-side.png",
+        "dolly-profile.png"
       ],
       "name": "Dolly"
     },
@@ -38,7 +45,8 @@
       "global": 26,
       "extra": [
         "poppy-side.png",
-        "poppy-000.png"
+        "poppy-000.png",
+        "poppy-front.png"
       ],
       "name": "Poppy"
     }

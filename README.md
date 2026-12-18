@@ -1,6 +1,6 @@
 # Pigwatch
 
-Run `uv sync --locked` in the checkout and activate it with `source .venv/bin/activate`. The examples use the project root as the working directory. Paths you supply on the command line are relative to your current directory.
+Run `uv sync --locked` in the checkout and activate it with `source .venv/bin/activate`. Run `pigwatch --help`, `pigwatch replay --help` or `python -m pigwatch.houses --help` for command options. The examples use the project root as the working directory. Paths you supply on the command line are relative to your current directory.
 
 - Open the offline pages in `web/`. Move downloaded JSON files to `data/config/` with their original names.
 - Keep snapshots, reference images and coat templates in `data/images/`. Image filenames in JSON are relative to this directory. House templates live in `data/images/views/`.
@@ -10,7 +10,7 @@ If upgrading from the flat layout, move your existing JSON and image files into 
 
 **Teach pigs from a photo or video**
 
-Open web/teach_pigs.html directly in a modern browser. It works offline and starts with daylight examples from the kitchen and sample01 clips. The names Loki, Dolly and Poppy are editable profile names.
+Open web/teach_pigs.html directly in a modern browser. It works offline and starts with daylight examples from the kitchen, sample01 and front-facing recordings. The names Loki, Dolly and Poppy are editable profile names.
 
 1. If you have saved examples already, import your latest pigs.json first. Open a photo or video from the camera. Dragging pauses playback. The arrow keys step by 0.1 seconds when the frame has focus. If a browser cannot open an AVI recording, use a camera snapshot or convert the clip with FFmpeg using `ffmpeg -i recording.avi -an -pix_fmt yuv420p -c:v libx264 recording.mp4`.
 2. Select the pig and lighting. Draw tightly around a distinctive fur pattern. The page scales the whole view to the same 640 by 360 frame as replay. Use an uncropped camera view. Review the thumbnail and choose Add example. Examples can have different sizes. Include several poses. Replace a pig by removing its old samples in both lighting tabs, changing its name and adding new examples.
@@ -82,18 +82,15 @@ cd ~/pigwatch
 uv sync --locked
 source .venv/bin/activate
 python -m unittest discover -s test
-install -m 600 settings.example settings.env
+test -e settings.env || install -m 600 settings.example settings.env
 nano settings.env
 ```
 
-2. Enter the actual camera RTSP URL and your Home Assistant base URL and long-lived access token from your HA profile. The stream path is an example. Percent-encode special characters in camera credentials. Use HTTPS where available. Keep settings.env and camera output private. In each new shell, activate the environment and load the settings.
+2. Enter the actual camera RTSP URL and your Home Assistant base URL and long-lived access token from your HA profile. The stream path is an example. Percent-encode special characters in camera credentials. Use HTTPS where available. Keep settings.env and camera output private. Pigwatch reads settings.env from the project root automatically. Exported environment variables take precedence.
 
 ```bash
 cd ~/pigwatch
 source .venv/bin/activate
-set -a
-source settings.env
-set +a
 pigwatch test-ha
 pigwatch snapshot
 ```

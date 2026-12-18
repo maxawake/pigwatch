@@ -4,10 +4,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from pigwatch.coats import Coats, decode, load_profiles
-from pigwatch.paths import CONFIG, ROOT
+from pigwatch.paths import CONFIG, IMAGES, ROOT
 
 
 class Profiles(unittest.TestCase):
@@ -30,13 +31,30 @@ class Profiles(unittest.TestCase):
             for example, patch in zip(html[0], disk[0], strict=True):
                 np.testing.assert_array_equal(example, patch)
 
+    def test_stacked_pigs(self):
+        frame = np.zeros((360, 640, 3), np.uint8)
+        detector = Coats(self.config)
+        for name, x, y in (("loki-partial.png", 210, 100), ("dolly-profile.png", 204, 117),
+                           ("poppy-front.png", 100, 120)):
+            image = cv2.imread(str(IMAGES / name))
+            h, w = image.shape[:2]
+            frame[y:y+h, x:x+w] = image
+        detector.locate(frame)
+        self.assertCountEqual(detector.labels.values(), ["Loki", "Dolly", "Poppy"])
+
+    def test_overlapping_matches(self):
+        detector = Coats(self.config)
+        detector.samples = [([None], 25, 22, name) for name in ("Loki", "Dolly")]
+        with patch("pigwatch.coats.match", side_effect=[(1, (100, 100, 30, 30)), (2, (102, 120, 30, 30))]):
+            self.assertEqual(detector.locate(None), [(100, 100, 30, 30)])
+
     def test_infrared(self):
         with self.assertRaises(SystemExit):
             self.profiles(True)
         self.data["pigs"][0]["ir"] = self.data["pigs"][1]["day"]
         detector = Coats(self.profiles(True))
         self.assertEqual(len(detector.samples), 1)
-        self.assertEqual(len(detector.samples[0][0]), 2)
+        self.assertEqual(len(detector.samples[0][0]), len(self.data["pigs"][0]["ir"]))
 
     def test_different_sizes(self):
         pig = self.data["pigs"][0]
