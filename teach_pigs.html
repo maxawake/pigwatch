@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pigwatch · Teach pigs</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f5ef;color:#183e36;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1220px,94%);margin:24px auto}
+header,section,.row,.tabs,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #ced8cf;padding-bottom:18px}
+.brand{font-size:21px;letter-spacing:-.7px;font-weight:750;margin-right:auto}
+.brand b{display:inline-block;background:#d4f29a;color:#214b38;border-radius:50%;padding:2px 10px;margin-right:8px}
+h1{font-size:32px;letter-spacing:-1px;margin:24px 0 4px}p{margin:0 0 16px;color:#516960}
+button,.btn,input{font:inherit;border:1px solid #c7d5cd;border-radius:9px;padding:9px 14px;background:white;color:inherit;min-width:0}
+button,.btn{font-weight:600;cursor:pointer}
+button:hover,.btn:hover{border-color:#307462}
+.primary{background:#14604f;color:white;border:1px solid #14604f}
+button:disabled{opacity:.45;cursor:default}
+section{align-items:flex-start;display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:18px}
+article,aside{background:white;border:1px solid #dae2d9;border-radius:16px;padding:18px}
+#stage{background:#172d2a;position:relative;border-radius:10px;overflow:hidden}
+canvas{display:block;width:100%;touch-action:none;cursor:crosshair}
+#empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;justify-items:center;gap:11px;color:#d2e7db}
+[hidden]{display:none!important}
+small,footer,output{font-size:13px;color:#587067}
+h2{font-size:16px;margin:0 0 8px}
+.row{margin:12px 0}.row>*{flex:1}
+.tabs{gap:5px;margin:8px 0 15px}
+.tabs button{flex:1;padding:8px 4px;font-size:14px;overflow-wrap:anywhere}
+button[aria-pressed=true]{background:#e3f3df;border-color:#78a88a;color:#195640}
+#name{width:100%;margin-bottom:14px}
+#gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:10px 0}
+figure{margin:0;background:#edf0e9;border-radius:8px;padding:5px;text-align:center}
+figure img,#crop{width:100%;height:62px;object-fit:contain}
+figure button{border:0;background:none;font-size:12px;padding:2px}
+#crop{width:100px;background:#edf0e9;border-radius:6px;flex:none}
+#add{width:100%;margin-top:5px}
+#clock{flex:none;font-variant-numeric:tabular-nums}
+#play{flex:none}
+footer{padding:14px 0}#msg{color:#145c4e;font-weight:600;margin-right:auto}
+@media(max-width:850px){section{grid-template-columns:1fr}article,aside{padding:12px}h1{font-size:26px}.brand{width:100%}}
+</style>
+<main>
+<header><div class="brand"><b>P</b>Pigwatch</div>
+<button id="load">Import pigs.json</button><input id="library" type="file" accept=".json" hidden>
+<button id="save" class="primary">Export pigs.json</button></header>
+<h1>Teach pigs</h1>
+<p>Choose a pig and lighting, then drag a box around a distinctive patch of fur. Keep bedding and other pigs out.</p>
+<section><article>
+<div id="stage"><canvas id="view" width="640" height="360"></canvas>
+<div id="empty"><button id="open">Open photo or video</button>or drop a camera file here</div></div>
+<input type="file" accept="image/*,video/*" id="file" hidden>
+<video id="video" muted playsinline hidden></video>
+<div class="row" id="controls" hidden><button id="play">Play</button><input id="time" type="range" min="0" step="0.001" value="0" aria-label="Video time"><small id="clock"></small></div>
+<div class="row"><button id="change" hidden>Change file</button><button id="clear" disabled>Clear box</button><output id="size">No selection</output></div>
+<small>Drawing pauses the video. Use the left and right arrow keys to step by 0.1 seconds. All files stay on this device.</small>
+</article>
+<aside>
+<h2>Pig profile</h2><div class="tabs" id="profiles"></div>
+<label for="name">Name</label><input id="name" maxlength="24">
+<h2>Lighting</h2><div class="tabs"><button id="day">Daylight</button><button id="ir">Infrared</button></div>
+<div class="row"><img id="crop" hidden alt="Selected patch"><small id="hint">Select a patch in the frame to add an example.</small></div>
+<button id="add" class="primary" disabled>Add example</button>
+<hr style="border:0;border-top:1px solid #dae2d9;margin:20px 0 12px">
+<h2 id="count"></h2><div id="gallery"></div>
+<button id="undo" disabled>Undo removal</button>
+</aside></section>
+<footer><span id="msg" role="status">Five daylight examples loaded from the kitchen video.</span>
+<span>Export to save changes. Import your latest file next time.</span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const view=$('view'), ctx=view.getContext('2d'), video=$('video')
+const base=document.createElement('canvas'), b=base.getContext('2d')
+base.width=640
+base.height=360
+let data={"version": 1, "pigs": [{"name": "Fluffy", "day": ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB4AAAAWCAIAAABYAbuYAAAFqklEQVQ4ETXBW29cVxUA4LX22pdzmzPHHjuOpw6EENMSwSMSrSgPSEhchAQSvFRFokofktAmBaT8SypQmwRSJbiZOHbGTsYzPtd9Wzgj5fsQ1hAR3kIQJGiyObk02ZpOp1miJAclpTFGa02EKKJSUmuNa0QkpeQ1/0b0IVhr8f79+wCQpqnWGtbqVQ2MZVlG50MIgoOILngfY8QLApTCJDFKqRgjADBzjDGsee/7vq/rGlHg3jtXBOF0Oq2qynt/cHDQnjfTncubk0mRZNVGZSSyG4goTRKtNSAToTFaCBFCAAAiwQyM8BYCIgPiRjn5wQ+v3rhx4/Xr16vVKjivAudaG5OkWo/HYyWFDxY4EkkiAYCChBBARLBGpKx1Xd9FAGV001kkxYy4s3X5F7/8UEo6OTmJMRKKhMGAuFCNytFoFKOL7AH4AgAgohACAGKMIQQAmGxtl+MKEBl5fnq6rDsfBQPiT3/ywY9+vN91bV3XzKxIagYZogDcmkyIKHgLGAE5hOAvOB9iQESjtSBCQCKplDJZKkgKEkW1+fz4dHVe429/9budy9Uw9BdijIRChqAjaKUkSSGEFICCATjG6NeEEEmSGGOYGQDatnXOAYmiGJMknY90Xjof8I9/+FNVpUPfO+dCDN46YZ1h1FoniUmTFDgy+BiDtZaZac0YkyQJESEiADAAA9R19+3s2cb2zubObpLl+MnHn+Qau7axdgjBO2vRBwFRSZmaJPgQY2AIQghmVkpprYkohFDX9Ww2i5Grzcned6/u7u4C4GKxeHn6erFcTa9cwU//fLOQPDRt2zXO2xACQECMyCAAJZGUkogQUQiRJIkQAgUiYNd3BwcH8/npeW8Dyg/efx8AlFI7Ozur+vxsVeOtm7cTts1q1fXdMHQALAQAeATUUhZZYYwBYGbw3jNHIhJEUkoAiDE+m82+PTwuxpOmaWKMZVkaY/a+cyVExLt37oV6uTg9EQIH28cYhGCGoEgWeV4WBQB676WkEKJzbj6fKyWrakMp5b1XWq/aYVl3z2fPldZFniutBUmdpXjn1ufN6fH52SLPM+ettQNABAypSarx2Cjt1sqyBICmaRaLxWq1yrJsY2MDAJz3ST6WJjs8PFRKaa2d94PzQkq8+9kXR08eny/PptNd64amqQEiAmRpmmeJIskXAKqqIiLv/ZMnTwfrnPdd1127dq0oChsiKeOss9Y6750PnlmQwn/c+9vTB18fH7147713I4fFYhGjJ0FZkhgtE5NorZVSSZIopYQQh0dHh0dzpc3R0dH3r1/f3t723vngh2E4P29J0nJVu+gZCf9+74v5wcGjhw/2969nebpYLFarZZamVVlKKbRUxhitdZIkWmsACMxfPfxvlo+Wy2VVVXmeI/Jgh763//zyy/39d1GIdujbfsDPb//1/GT+1b//NZlsvrM3XSwWr16dbk028zQjgZIoecsYAwAk1TcHz0JgXBNv4GDfeHF0PJs9/9nPPwzMLjB+duu2XS4fPvgaES7v7nRdt1ye7Vy6pIgQOHgvpdze3jZrQghGPJi9iIzGGGttXPMhRIZ+GCLAeFy2XZcVJd69czvUzX8ePer7Li8ypVTbNluTiRSCY2zq2lp79er3RqNCa01EjDh7cRwZjTHOua7rmCFwRBSRebE8PzmZT7Y2trYv461Pb8befvP4cd+1xqg8S6WUaZoCQNu0MQTn3N7eXlEUUkqtNXM8ns/FG9QPruu6EGLbdozQtMP89CRJEu89M+NfPv4IA//vyVOIIU20lJTnuZTSez8Mg9YaANI0zbJMCDEajZqmadtWSb1YrmKMAHB2tprP58Vo5AJb74QQ3ntmxt//5tcb5fjly5fRuzxNh6EPMXKM3nshhPfeOZem6XitLMumbftuCDG+evWqrpum67wPkkhrA0QkJTM750II/weT4m4ssqSdkgAAAABJRU5ErkJggg=="], "ir": []}, {"name": "Stripe", "day": ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAFJklEQVQ4ETXBW49cRxEA4Krq6j73mTkzO/LuGhysgLQ8IIF4MFIINrBebGwFkOAt/9XyhSdkEHkjNjgiAuys13M7c27dXcWwEt+HP/3Rj33UMXgiCiGoqjGGiIAwqYpqMonBg0ZVFRFrbVEUqcuLoqjr6mg5t8whyDAMqkoGiEhE2rbt2g5/8oMfgjGGWVW99zFGAIgxhhhcmSdZphIRxBiDiGmaTiYTx+lkMpnNyqJI0ywzxM45VSEDRAgAMUrfD3j/k7tKeKCqMcbxmqoCoVqDRKpCIMyMiHmeLxaLLCnm8/lsViYJW+csO0RMUwcYAVQVRSSEgJ+dP1BCAFBVEfHej348AMRAoAAikUCcc4iYpulyuZyU08ViMZkUzhlrLbNVVSIkEgBVBREVEfztg8eAIAegAhquDcMgIkFFVaNEQ5BlGagg6vHxaT2r63o2rcrEcuIcGwOIAICoAAoAqoBI+NnFwxhjiBEMKlGUeDCOY7ymqoiQZcmBiv/w4f3Z2ffrup5Np1WWO0Rr2RgDAERkrSUivYZI+OjeeRRRUGQGJh+CSAwhhuBjiCEEZpOkTmIEEIV461vfPjpaTCfTMstZhQiZGRGttc7+TxRRkSCKj++eiyoCGGeBTdd3CGCMGcZx6Id+6Jk5K/LNZs0Gjo7q5XJZz+qiKDNnLSgiEJG9RkTGGGbe7/dXVx/wN3fPVRUATWLRmLZrjTFpmg1Dv++6pmkMm1ldN83OGJgvpicnJ3mSO5ckTBg9gjJbIhKRL774a13P8zwPIbx69Qof/eyXqkpEnDgwNHrPxhRl2TS7vu83602UeHrzZte1ee4mk+L4xjEbS0SMAMGrxCRJhr7fbLZPX/yxrKokST/66Nbr13/H+5/eExEAKKsqgkaJiDSdTlarlUbZ7/chhPl87v24OJrOpmU9mwHggVHQGEMIEv3VN5df/+vf/7lcBdFxHO/cufP06VP8xSefjn7cN/uPv/fdTbPb7rZ5nk8ns9Vq5ZhF1Bhjmb0fb9yYH58sLTMC0oGAijRNc/nNu/fv3q43u14ZiLz3Z2dnT548wYuf322anff+1u3vvL283G13aZrO68Wu2aUuQUTnEjYcgr95uqzrCRExGQBAheD9h4P377frzbZpBmHDlohu37797NkzfPzovO97Y8z8aPH6qzdt2zHycrHs+z5JEmZOkyxxqUhcLqZZZg+ICBVijMMwrFer7Xrjh3G13jSjsEustaenpy+eP8eL+/fGcWRj5svFm6//2batJbuoF8MwMHOappYtGycST44XeeaYGQ8Ago9t2+62u6Hroo+r9XrbDmisc+74+Pj5ixf44OL+MAwAIChN1wzDQECOHQAYY6bTKbPNktxarmdFmjAiAgAiasSu7ZvNtu/76ONms27aDgyVZelc+qeXL/HRw1+LiPe+9203dv3Qa1CDBgCMMXVdl0VVlRNreVKmxij8n0bs2qHZ7LquG/thvV6PwRNzWVXWJi//8md8/KsLAWTmMY6X68u+68MYEps454wxVVXVs3mW5s7ZIrNEAgAiAgDRa9/53XrTdV2z3bVtK6BoKEkLIvrbl1/i7x499CGKiNe42q/3+/3YjY5dmqbW2uIgL4q8yrJ0UqWWUVVDCHoQoO/9drXpum6/a8ZxDBKDqEvSvu/fvrvEz//w+7bvu64bot/1zb7Z+9EnNsmyzDnHzIY4TbKqKo8W0zRhVQkhqCpE6rphu96O4zC0vQ8BDStAkqZv/vHV5dXVfwHTCBvCrMhNVgAAAABJRU5ErkJggg==", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAEiUlEQVQ4EVXBW48cRxUA4HOtqu6Z6Z317iZxtA9gLkIidpCXxBYEiAR55CHv/Hk/2IQIjNwz09NdfeoclkGRwvfh37791h0+jOM///XvZa03H989/fTTagszAUC7MLNo/j9mVmtFDwBYlsUuiMjdzYyIWmtEZGb412/+cprOf//uu2Vt+/0+dyXnvNn2SNBayzlHxDLPKoqI7m5m67oyIAAcj8daa0TA/yOiZVnw1z//2dpaBJTSewSrEJEoHU/Hw+Fwf3+/2+2madr2m4gAgLgQJEQ8Ho/zPEcE/AgRiUhrDX/1058QMRCJJEBwgIhAhtas1srMpRRh7konPwAA9HD3aZrmeXZ3AEBEAIgIVS2lMDM+/+Uvci6aMrEEgEM8srZ6tIggIjNDQBVJKekPWl3dfZqm8/kMAPgjqrrdblUFHz77LOeiKQESEgVCRKy21LUCQES01hCAiVWVmUVku92u8+Lu0zTN8+zudIGIRNT3Xc5ps+nwy89/w6wsjESIhEgBAQwetq5rrRURCREBRSQi1nXd7/cM+Gie5+Px2FojImYmIkTMOYtgSooPL14ysYggolwEBCk52LIs8zyb2XazRQARWdd1HMfdo34DAOu6juPYWiMiZqaLnDUlGYYdfvH5b4mImRExpcRC1kySksD5otZ6c3NT56XWSkRmllIqmhDRzM7ns7sTETMTETOpSkD76O4WXz98AQA5ZxHJOaek5/M5MFJO4zhWW83s5ubmfJoOh4OqiggAhDUAiAgziwhmJiJmJoJcMqLf3d3iV69eiUjXdfpfAgDn89kBSlfGcVybuXtOGSKmaUJEEXH3VlcAcHcziwgiYmYiQoxhGDbbcnt7g1///ndd18kFIrbW3H016zf94XBApAh/FAGn0zEiRJSYwB2R1rU2a2amqq21iOi7cn19vRv6u9tb/PMf/7DZbIhIRCLidDoBgJkNwzCO4zAM7j5Nk5mN40hEIgJEzZuIQEC0VmsVkXVda63DdvfJJx9fPxnubm7xm6//1Pc9AETE1dXVu3fvzuczMw/DMI7j9fV1a63WamaHw0Ev5rqc57nv+5ILuM/zjIhmpqrbrr+9e3Jzc3212+FXr75UVREBgPv7+zdv3ozjCADDMJxOp2EYzAwR3f3Dhw8iUkoBwuaeUmLida2PonlE7K/2T/ZXw7bvNyWlhA8vnhORiETEs2fP3r59u1zsdrtpmvq+r7WWUlT1/fv3RJRSKn0nqgBwOp3MLCLAoyvlo7u7Tdd3RUVImPH1w0tEjAh3f/r06T++/56Fa11zTvM8C3FrDS+maVJVRATC0nWqamZxoSzX+/3VbhDhnISJmABfP7wUEb/QnKZlJqIAyDk3M/BAxLrUdVncXUQQkZm15K7rVJWIAIAANv2m7/uSVFQJHVrD1w8vEREAiCgIazNrTVVFBNwhgBDXWtelRgQiElFKKQhLKdvtVlURkQBUNOdcugKAik5h+PDiOSISUUoJhVtECyciZnb3cA93M2tm6ECEzKIqgaiqXdepKiIKUVe6lJKm1JoxYmL8D1D7s0TK4ETFAAAAAElFTkSuQmCC"], "ir": []}, {"name": "White", "day": ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC0AAAAWCAIAAADbxYKjAAAHcElEQVRIDYXB625cVxkG4O9bh32a8YznYHvGnsR24kNcO4nT9CAUihDcAoJWFG4DIQGqVCT+cCtAQeICIiq1UlOCKggVFIc2zslO7fg0s/dea30v4105ctUfPA//5MdvG2NCCAB8RWttrWVmIkrTtNvtrq6uNpvNOI6ttUopAFQJIQBgZgCqIpUgIYgIEQhCxMwYEyEBieR5fnBwICJMKh/mu7u7Ozs7/NaP3tRaW2sBHB4eOufKsrx4cdDr9WZnZ5VSIjI52a7VanEcG2OYmf4fEHwIPgQhBJxiZgKRCONUnuciAiFXuKMKv/nDHxhjoijSWp+cnFy4cKHf7xNRURRxHFtrm81mltW1NlEUGWOYmc5whb4BBIAAeEgIARUCtNYElGUpIgC888Wo/Ar/9O23ms3m9PRUvT5hrUmS5Pj4uChK51wIIUmSVquVpvUkSa21dEZrHUWR1por9HUigoqHQAREAAhgZiKSCgAJMjwelWXpnONf/eLn1tosy1jxWBzFo3x0fHRkjInj2FSIjLVxmiSCU1qrOI6zLDMVpRQzExEAqgAQkRCCEKiCCjMTEQARwZigGJWj0agoCn73nV9rq01srDGsFET29vYklGma9nt9gojg8aPdKEqJaGdnJ4qiLMu6U63Z2VnvfZIkcRzTOTgjY4QxqgCgCl4QBCfOOe89/+bd35ZSiBLnHQDvfZkX9TRqt9u9mRmt2Ht/+/YH97e+YObnz58fHBy89tqr166tDy4MyrI0xqRpaozhilKKiJiZiAAI4Tw6B2MC8ZAK//Jn7zx4/EBFykY2SWIRSAi96c7c3JzWSjMbY977w5/ff//Dqamp3d3d4XC4uXn9lVduXJy/aM9hZl1hZq21UoqIhDAWQqAzAIgIABFBiIREJITAb7zyRjqRRbUoSZNms1mr1xsTE7P9fqfTcWVJCMzqww/u3PnobwsLC3fv3nXOJaldW1tZe2mt0+nU6/UkSVSFmY0xzKwqRMTMAEQEAJ3BGSKGEIAQAn/31e9kzYmgwnB0UqvVNjc3V1dXkyRRSkkIhMCs/nv/4e9/98cQwsHBQZqmw9GRiOvP9m/dujUYDGq1mjGGmY0xURRprZVSzExEzCwiRIQKVXCGiCEEQET4e9/+fpqlYKRp2m63b9682el0hIOIEEAIIciTx8/ee+9PD7cfJUlSFIXAH58cEtHy8tLVq1eXl5drtZq1NoqiOI6jKGJmOgcAEeEcIgJAIIBFBAAvXbrS681cWlxYWlrqdrvtdpuZA3k5FRB8WZb//td/Pv747vb2I2YOQbx3eT4CMDvXX1iYf/311ycmJpRSxpikwsx0BgAzExGAEIKIEBEAGgOJUAhBRHh1Zb3b7bx68+bMzExasdaShogQxLvSe3/v3qd37vz1+OgkzwultEhwrgwhtDut+fmLvV5vfn6+Xq8rpSYnJ9M0VUrROVwB4L2XSggBAIFECAAR8erK+sL8/LWrG41GI01Ta63Wmg0xs1ZcFvmzZ8+ePNm5ffsvRV4OhyNmZYweE5E0TS5cGNTr9SzL2p3OzPT07OxsmqZaa3qBWatTAjjnRAQiIQQBCIQzvHT5Sr/Xu7F5vdls1mo1Y4y1lg1578siD94dHx/fu/fpvX/8czQqTk6GzIqZkySx1q6uLsdxbIyZnJzsdrv9fr/ZbCZJwhU6o7VmZudcCEFEAIQQRISIQggiQkR87erLWqmN9Zd6vV6apkopa62OlJwKirC/v//RRx8/ePAwHxV5njNrZtZat1qtW7e+tbW11Wq1FhcXp6amut2utVZrrZRiZvo6qYQQRKQocpFAFdApvnb15cjawdxgfn4+ikxRFN77JEmyLDNWheD29r785JO/P326MxrmRVEy6zEA1trFxcX9/f3LlxfX1tbm5uZqtRpXtNbMTEQAiIiZARCRiDjnSlc4lwOBiAD6Cl/duAFBu9W6cuVKmibOlWNa60ajoTSF4Mqy2N5+9NlnW3tf7otABIq1UspYPTU1FUXR9PT0+vraYDBIkoTOAKBvEBHnXFHmzo1EPJ3DG+ubo+FwZmbm0qXLcWQnJupl6YzRcZwQgVhCCPt7zz///Iv79z/33rvSK6WttZOTk/1+r91u1eq1mUqWZcw0hlNCRAABQkTMiogAlGUxGg2dz0U8MzErZhrjK6sbw+Hw+vXrIrLz9Ony0nKj0YjjOIoiIgASJOzu7OzvH2xtbeWjsihKa22WZYuLi4PBII7jLEuTJGk0GkmaMNMLzExE3nsRUUoRETMXRTEcnjg/EvHMrLU2xiileGV5nZlXVpa3t7efPHo8MVHf2Njo9fpRFBFBJIjI3t7+3t7+9oOHZVmGIErphYXFS5cW4zhKkiRN0ziOjTGsmBl0RilljGFmACJCRABOTk7yfOR8DgQiUkoZY6y1vLp8gxWsVUdHh96VZZmvrKx0Oh3vXLvTaUxMCHB0eLj98OGTx0+YOYpiIrV5/eV2uy0SkiSN4ziKIq01EWiMmYkAMLO1NooiIiqdK8uyKIqyKEIIAo9TwkqZU/p/h0G/PA3OS0sAAAAASUVORK5CYII=", "data:image/png;base64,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"], "ir": []}]}
+let pig=0,mode='day',dirty=false,removed=[],box=null,start=null,ready=false,url='',movie=false
+const say=text=>$('msg').textContent=text
+const changed=()=>{dirty=true;say('Unsaved changes. Export pigs.json to keep them.')}
+const samples=()=>data.pigs[pig][mode]
+function show(){
+ $('profiles').replaceChildren()
+ data.pigs.forEach((p,i)=>{
+  const btn=document.createElement('button')
+  btn.textContent=p.name||'Pig '+(i+1)
+  btn.setAttribute('aria-pressed',i===pig)
+  btn.onclick=()=>{pig=i;show()}
+  $('profiles').append(btn)
+ })
+ $('name').value=data.pigs[pig].name
+ for(const m of ['day','ir'])$(m).setAttribute('aria-pressed',mode===m)
+ $('count').textContent=(mode==='day'?'Daylight':'Infrared')+' examples ('+samples().length+')'
+ $('gallery').replaceChildren()
+ samples().forEach((src,i)=>{
+  const fig=document.createElement('figure'),im=new Image(),btn=document.createElement('button')
+  im.src=src
+  im.alt='Example '+(i+1)
+  btn.textContent='Remove'
+  btn.onclick=()=>{removed.push({pig,mode,i,src});samples().splice(i,1);changed();show()}
+  fig.append(im,btn)
+  $('gallery').append(fig)
+ })
+ $('undo').disabled=!removed.length
+ $('add').textContent='Add example for '+(data.pigs[pig].name||'pig '+(pig+1))
+}
+$('undo').onclick=()=>{
+ const r=removed.pop()
+ pig=r.pig
+ mode=r.mode
+ samples().splice(r.i,0,r.src)
+ changed()
+ show()
+}
+$('name').oninput=e=>{data.pigs[pig].name=e.target.value;changed();show()}
+for(const m of ['day','ir'])$(m).onclick=()=>{mode=m;show()}
+function paint(){
+ if(!ready)return
+ ctx.drawImage(base,0,0)
+ if(box){
+  ctx.strokeStyle='#c9ff5b'
+  ctx.lineWidth=1.5
+  ctx.strokeRect(...box)
+ }
+}
+function clearBox(){
+ start=box=null
+ $('clear').disabled=$('add').disabled=$('crop').hidden=true
+ $('size').textContent='No selection'
+ $('hint').textContent='Select a patch in the frame to add an example.'
+ paint()
+}
+$('clear').onclick=clearBox
+function draw(source){
+ b.drawImage(source,0,0,640,360)
+ ready=true
+ $('empty').hidden=true
+ $('change').hidden=false
+ paint()
+}
+function tick(){
+ if(!movie||video.readyState<2)return
+ draw(video)
+ $('clock').textContent=video.currentTime.toFixed(2)+' s'
+ $('time').value=video.currentTime
+ if(!video.paused)requestAnimationFrame(tick)
+}
+video.onloadeddata=()=>{$('time').max=video.duration;tick()}
+video.onseeked=tick
+video.onplay=()=>{clearBox();$('play').textContent='Pause';tick()}
+video.onpause=()=>{$('play').textContent='Play'}
+$('play').onclick=()=>video.paused?video.play():video.pause()
+function seek(t){video.pause();clearBox();video.currentTime=t}
+$('time').oninput=e=>seek(Number(e.target.value))
+document.onkeydown=e=>{
+ if(!movie||e.target.tagName==='INPUT'||!['ArrowLeft','ArrowRight'].includes(e.key))return
+ e.preventDefault()
+ seek(video.currentTime+(e.key==='ArrowRight'?0.1:-0.1))
+}
+function openFile(file){
+ if(!file)return
+ video.pause()
+ video.removeAttribute('src')
+ video.load()
+ if(url)URL.revokeObjectURL(url)
+ url=URL.createObjectURL(file)
+ ready=false
+ clearBox()
+ ctx.clearRect(0,0,640,360)
+ $('empty').hidden=false
+ movie=file.type.startsWith('video/')||/\.(avi|mp4|mov|webm|mkv)$/i.test(file.name)
+ $('controls').hidden=!movie
+ say(file.name)
+ const failed=()=>say('Cannot decode this file. Try a JPEG snapshot or a browser-compatible MP4 or WebM.')
+ if(movie){video.onerror=failed;video.src=url}
+ else{
+  const img=new Image()
+  img.onload=()=>{if(img.src===url)draw(img)}
+  img.onerror=failed
+  img.src=url
+ }
+}
+$('open').onclick=$('change').onclick=()=>$('file').click()
+$('file').onchange=e=>{openFile(e.target.files[0]);e.target.value=''}
+document.ondragover=e=>e.preventDefault()
+document.ondrop=e=>{e.preventDefault();openFile(e.dataTransfer.files[0])}
+function point(e){
+ const r=view.getBoundingClientRect()
+ return [Math.max(0,Math.min(640,Math.round((e.clientX-r.left)*640/r.width))),
+         Math.max(0,Math.min(360,Math.round((e.clientY-r.top)*360/r.height)))]
+}
+view.onpointerdown=e=>{
+ if(!ready||movie&&video.seeking)return
+ video.pause()
+ clearBox()
+ start=point(e)
+ view.setPointerCapture(e.pointerId)
+}
+function select(e){
+ const [x,y]=point(e),[a,d]=start
+ box=[Math.min(x,a),Math.min(y,d),Math.abs(x-a),Math.abs(y-d)]
+ $('size').textContent=box[2]+' × '+box[3]+' px'
+ paint()
+}
+view.onpointermove=e=>{if(start)select(e)}
+view.onpointercancel=clearBox
+view.onpointerup=e=>{
+ if(!start)return
+ select(e)
+ start=null
+ const [x,y,w,h]=box
+ if(!w||!h){clearBox();return}
+ const tile=document.createElement('canvas')
+ tile.width=w
+ tile.height=h
+ tile.getContext('2d').drawImage(base,x,y,w,h,0,0,w,h)
+ $('crop').src=tile.toDataURL('image/png')
+ $('crop').hidden=$('add').disabled=$('clear').disabled=false
+ $('hint').textContent='Check the crop before adding it.'
+}
+$('add').onclick=()=>{
+ samples().push($('crop').src)
+ clearBox()
+ changed()
+ show()
+}
+$('save').onclick=()=>{
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
+ a.download='pigs.json'
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+ dirty=false
+ say('Put pigs.json next to pigwatch.py for replay.')
+}
+$('load').onclick=()=>$('library').click()
+$('library').onchange=async e=>{
+ const file=e.target.files[0]
+ e.target.value=''
+ if(!file||dirty&&!confirm('Replace your unsaved changes with the imported examples?'))return
+ try{
+  const next=JSON.parse(await file.text())
+  if(next.version!==1||next.pigs.length!==3)throw Error()
+  for(const p of next.pigs){
+   if(typeof p.name!=='string')throw Error()
+   for(const m of ['day','ir']){
+    if(!Array.isArray(p[m]))throw Error()
+    for(const src of p[m]){
+     if(!src.startsWith('data:image/png;base64,'))throw Error()
+     const im=new Image()
+     im.src=src
+     await im.decode()
+    }
+   }
+  }
+  data=next
+  dirty=false
+  removed=[]
+  clearBox()
+  show()
+  say('Imported '+file.name)
+ }catch{say('Could not import this file. Choose a pigs.json exported here.')}
+}
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}}
+show()
+</script>
+</html>

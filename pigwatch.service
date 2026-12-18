@@ -1,0 +1,14 @@
+[Unit]
+Description=Guinea pig pad monitor
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/pigwatch
+EnvironmentFile=%h/pigwatch/settings.env
+ExecStart=%h/pigwatch/.venv/bin/python -u pigwatch.py run
+Restart=on-failure
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target

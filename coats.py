@@ -1,0 +1,80 @@
+import base64
+import json
+from math import dist, sqrt
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+
+def load_profiles(config, path, infrared=False):
+    key = "ir" if infrared else "day"
+    data = json.loads(Path(path).read_text())
+    profiles = []
+    for pig, settings in zip(data["pigs"], config["coats"], strict=True):
+        if not pig[key]:
+            print(f"No {key} examples for {pig['name']}. Skipping this profile.")
+            continue
+        profiles.append(dict(name=pig["name"], images=pig[key], local=settings["local"], **{"global": settings["global"]}))
+    if not profiles:
+        raise SystemExit(f"No {key} examples in {path}. Add examples in teach_pigs.html first.")
+    return dict(config, coats=profiles)
+
+
+def decode(src):
+    raw = base64.b64decode(src.removeprefix("data:image/png;base64,"))
+    return cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+
+
+def match(frame, patch, cage, prev):
+    x, y, w, h = cage
+    ph, pw = patch.shape[:2]
+    a, b, c, d = x, y, x+w, y+h
+    if prev:
+        u, v = prev
+        a, b = max(a, u-22-pw//2), max(b, v-22-ph//2)
+        c, d = min(c, u+23+pw//2), min(d, v+23+ph//2)
+    crop = frame[b:d, a:c]
+    if ph > crop.shape[0] or pw > crop.shape[1]:
+        return float("inf"), None
+    score = cv2.matchTemplate(crop, patch, cv2.TM_SQDIFF)
+    error, _, (u, v), _ = cv2.minMaxLoc(score)
+    return sqrt(max(error, 0) / patch.size), (a+u, b+v, pw, ph)
+
+
+class Coats:
+    def __init__(self, config):
+        self.cage = config.get("cage", [20, 72, 590, 176])
+        self.samples = []
+        self.labels = {}
+        for sample in config["coats"]:
+            if "images" in sample:
+                patches = [decode(src) for src in sample["images"]]
+            else:
+                patches = [cv2.imread(file) for file in [sample["file"]] + sample.get("extra", [])]
+            self.samples.append((patches, sample["local"], sample["global"], sample.get("name", "")))
+        self.previous = [None] * len(self.samples)
+
+    def locate(self, frame):
+        found = []
+        self.labels.clear()
+        for i, (patches, nearby, distant, name) in enumerate(self.samples):
+            prev = self.previous[i]
+            rms, box = min(match(frame, patch, self.cage, prev) for patch in patches)
+            if rms <= (nearby if prev else distant):
+                a, b, pw, ph = box
+                point = (a+pw//2, b+ph//2)
+                found.append((rms / nearby, i, point, box))
+            else:
+                self.previous[i] = None
+        boxes = []
+        points = []
+        for _, i, point, box in sorted(found):
+            if any(dist(point, q) < 18 for q in points):
+                self.previous[i] = None
+                continue
+            self.previous[i] = point
+            points.append(point)
+            boxes.append(box)
+            self.labels[box] = self.samples[i][3]
+        return boxes

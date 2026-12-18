@@ -1,0 +1,60 @@
+{
+  "areas": [
+    {
+      "house": 1,
+      "box": [
+        29,
+        135,
+        96,
+        87
+      ]
+    },
+    {
+      "house": 2,
+      "box": [
+        135,
+        107,
+        64,
+        42
+      ]
+    },
+    {
+      "house": 3,
+      "box": [
+        167,
+        132,
+        68,
+        56
+      ]
+    }
+  ],
+  "coats": [
+    {
+      "file": "fluffy.png",
+      "local": 25,
+      "global": 19
+    },
+    {
+      "file": "stripe.png",
+      "local": 33,
+      "global": 18,
+      "extra": [
+        "stripe-side.png"
+      ]
+    },
+    {
+      "file": "white.png",
+      "local": 39,
+      "global": 32,
+      "extra": [
+        "white-side.png"
+      ]
+    }
+  ],
+  "cage": [
+    20,
+    75,
+    560,
+    170
+  ]
+}
