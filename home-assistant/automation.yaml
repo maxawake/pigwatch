@@ -3,9 +3,9 @@ mode: queued
 triggers:
   - trigger: state
     entity_id:
-      - binary_sensor.pigwatch_h1_pad_due
-      - binary_sensor.pigwatch_h2_pad_due
-      - binary_sensor.pigwatch_h3_pad_due
+      - binary_sensor.schweinezimmer_pigwatch_h1_pad_due
+      - binary_sensor.schweinezimmer_pigwatch_h2_pad_due
+      - binary_sensor.schweinezimmer_pigwatch_h3_pad_due
     to:
       - "on"
       - "off"
@@ -19,7 +19,7 @@ actions:
         - h3
       sequence:
         - variables:
-            due: "binary_sensor.pigwatch_{{ repeat.item }}_pad_due"
+            due: "binary_sensor.schweinezimmer_pigwatch_{{ repeat.item }}_pad_due"
             reminder: "pigwatch_{{ repeat.item }}_pad"
         - choose:
             - conditions: "{{ is_state(due, 'on') }}"

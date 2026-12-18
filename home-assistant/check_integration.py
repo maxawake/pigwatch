@@ -51,10 +51,25 @@ async def check(hass, port, path):
     assert len(states.async_all()) == 18, states.async_all()
     card = yaml.safe_load(Path("home-assistant/card.yaml").read_text())
     automation = yaml.safe_load(Path("home-assistant/automation.yaml").read_text())
-    for item in card["cards"][1:4] + card["cards"][-1]["cards"]:
-        assert states.get(item["entity"]), item
-    for entity_id in automation["triggers"][0]["entity_id"]:
-        assert states.get(entity_id), entity_id
+    # The test instance has no area prefix. The dashboard uses the Schweinezimmer installation.
+    dashboard_ids = {state.entity_id.replace(".", ".schweinezimmer_", 1) for state in states.async_all()}
+    for item in card["cards"][1]["entities"]:
+        assert item["entity"] in dashboard_ids
+    for item in card["cards"][2:5] + card["cards"][-1]["cards"]:
+        assert item["entity"] in dashboard_ids, item
+        if item["type"] == "button":
+            assert item["tap_action"]["target"]["entity_id"] == item["entity"]
+        else:
+            gauge, = item["features"]
+            assert gauge["type"] == "bar-gauge"
+            assert gauge["max"] == states.get("sensor.pigwatch_h1_usage").attributes["max_hours"]
+            assert gauge["segments"][-1]["from"] == round(0.95 * gauge["max"], 2)
+    repeat = automation["actions"][0]["repeat"]
+    due = repeat["sequence"][0]["variables"]["due"]
+    triggers = automation["triggers"][0]["entity_id"]
+    assert set(triggers) <= dashboard_ids
+    assert [due.replace("{{ repeat.item }}", house) for house in repeat["for_each"]] == triggers
+    assert states.is_state("sensor.pigwatch_visible", "1")
     assert states.is_state("binary_sensor.pigwatch_h1_occupied", "on"), states.async_all()
     assert states.is_state("binary_sensor.pigwatch_h1_pad_due", "on")
     assert float(states.get("sensor.pigwatch_h1_usage").state) == 24
@@ -63,9 +78,20 @@ async def check(hass, port, path):
     assert states.is_state("binary_sensor.pigwatch_h1_pad_due", "off")
     assert states.is_state("sensor.pigwatch_h1_occupants", "2")
     with sqlite3.connect(path) as db:
+        db.execute("UPDATE sightings SET state='unknown',updated=unixepoch()")
+        db.commit()
+        await entry.runtime_data.async_refresh()
+        assert states.is_state("sensor.pigwatch_visible", "0")
+        db.execute("UPDATE pads SET n=0")
+        db.executemany("INSERT OR REPLACE INTO sightings VALUES(?, 'visible', 0, 20, 10, unixepoch(), unixepoch())",
+                       [(1,), (2,), (3,)])
+        db.commit()
+        await entry.runtime_data.async_refresh()
+        assert states.is_state("sensor.pigwatch_visible", "3")
         db.execute("DELETE FROM sightings")
     db.close()
     await entry.runtime_data.async_refresh()
+    assert states.is_state("sensor.pigwatch_visible", "unavailable")
     assert states.is_state("binary_sensor.pigwatch_camera", "off")
     assert states.is_state("binary_sensor.pigwatch_h1_occupied", "unavailable")
     assert float(states.get("sensor.pigwatch_h1_usage").state) == 0

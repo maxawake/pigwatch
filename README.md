@@ -31,8 +31,10 @@ The Ubuntu monitor and FastAPI server run as separate processes in the same chec
 2. Run `pigwatch run` and `pigwatch serve` in separate activated shells, or use the two user services below. Restrict port 8765 to Home Assistant on your trusted LAN. HTTP sends the bearer key in clear text. For encrypted transport use a reverse proxy with a trusted TLS certificate and select HTTPS in Home Assistant. Keep the API off the public internet.
 3. Copy [custom_components/pigwatch](custom_components/pigwatch) to `/config/custom_components/pigwatch` on Home Assistant OS and restart Home Assistant. Once this code is published, HACS users can add `https://github.com/maxawake/pigwatch` as a custom repository of type Integration, install Pigwatch and restart.
 4. Open **Settings → Devices & services → Add integration → Pigwatch**. Enter the Ubuntu host without a scheme or path, the port and the Pigwatch key. Use **Reconfigure** to update the address or key. The database holds a stable identifier for the monitor.
-5. Paste [card.yaml](home-assistant/card.yaml) into a Manual dashboard card. Optionally paste [automation.yaml](home-assistant/automation.yaml) into a new automation’s YAML editor for persistent pad reminders. Adjust entity IDs if you renamed devices or entities.
+5. Paste [card.yaml](home-assistant/card.yaml) into a Manual dashboard card. Optionally paste [automation.yaml](home-assistant/automation.yaml) into a new automation’s YAML editor for persistent pad reminders. Both files assume `binary_sensor.schweinezimmer_pigwatch_camera` as the camera ID. If yours is `binary_sensor.pigwatch_camera`, remove `schweinezimmer_` from both files. Check your IDs under Developer tools → States.
 6. Verify that the camera is connected and compare the totals with `pigwatch status`. After changing a pad, confirm **Reset H1**, **Reset H2** or **Reset H3**. The reset clears only that house’s hours and due flag. Occupancy and event history survive.
+
+The native tile bars use the default 24 pig-hours. They turn red at 22.8 (95%). If you change `MAX_HOURS`, update `max` and the red segment’s `from` value in all three tiles. Reminders still trigger at 100%.
 
 Each house has a usage sensor in pig-hours, an occupant count, occupied and pad-due binary sensors, and a reset button. The device also reports camera connectivity, visible pig count and processing FPS. After 15 seconds without fresh sightings the camera reports offline and live counts become unavailable. Totals and resets still work. If the API goes down, the integration marks its entities unavailable.
 
@@ -41,6 +43,10 @@ The API exposes `GET /api/v1/status` and `POST /api/v1/houses/{house}/reset` for
 **Migrating from the helper dashboard** — Stop the old monitor before upgrading. Keep the existing database. Remove `HA_URL`, `HA_TOKEN` and `HA_DASHBOARD` from your private settings, revoke the old dedicated Home Assistant token and remove the three obsolete input buttons. Replace the old card and add the automation if you want reminders.
 
 **Integration test** — With the project environment synced, create a separate environment for Home Assistant Core. From the repository root run its Python interpreter with `home-assistant/check_integration.py`. The test uses a temporary database and a loopback server and requires no camera or Home Assistant credentials.
+
+**Checking live detection**
+
+Run `pigwatch run` or follow `journalctl --user -u pigwatch -f` for the service. After five seconds and then every 30 seconds the monitor logs the track states, house areas, FPS and occupancy. If all tracks remain unknown, record a clip and replay it to check the ROI, lighting and coat poses. Add missing poses and restart the monitor. A visible pig outside the houses adds no pad usage. A pig hidden before startup needs a known initial count, for example `pigwatch set 1 1` for one pig already in H1. Only set counts you can verify.
 
 **Search region and timing**
 

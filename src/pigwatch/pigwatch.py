@@ -104,6 +104,7 @@ def monitor(specs):
                 vision = LastSeen(specs, counts_now(db))
                 update(db, t, 0, [(0, "start_or_gap")])
                 last = window = now
+                next_report = now + 5
                 frames = 0
                 fps = 0.0
             previous = now
@@ -118,6 +119,12 @@ def monitor(specs):
                 if counts_now(db) != vision.tracker.counts():
                     vision.restart(counts_now(db))
                 last = now
+                if now >= next_report:
+                    tracks = ", ".join(f"{p.name or 'unidentified'}={p.state}" for p in vision.tracker.tracks)
+                    houses = ", ".join(f"H{h}" for h, _ in vision.zones) or "none"
+                    logger.info("%.1f FPS | %s | House areas: %s | Inside H1/H2/H3: %s",
+                                fps, tracks, houses, vision.tracker.counts())
+                    next_report = now + 30
         logger.warning("Stream unavailable, retrying in 5 s")
         time.sleep(5)
 
