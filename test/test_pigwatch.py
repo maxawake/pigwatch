@@ -6,14 +6,14 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-import pigwatch as app
-from vision import Vision
+import pigwatch.pigwatch as app
+from pigwatch.vision import Vision
 
 spec = [{"house": 1, "boxes": [[100, 100, 8, 12], [118, 100, 8, 12]]}]
 
 
 def frames():
-    for x in [50]*6 + list(range(50, 150, 3)) + [150]*5 + list(range(150, 50, -3)) + [50]*5:
+    for x in [50] * 6 + list(range(50, 150, 3)) + [150] * 5 + list(range(150, 50, -3)) + [50] * 5:
         frame = np.full((360, 640, 3), 60, np.uint8)
         cv2.ellipse(frame, (x, 106), (19, 10), 0, 0, 360, (180, 180, 180), -1)
         yield frame
@@ -62,8 +62,10 @@ class Test(unittest.TestCase):
         self.assertEqual(send.call_count, 2)
         send.assert_called_with(1, 24)
         app.update(db, 43201, 0, [(1, "reset")])
-        self.assertEqual(db.execute("SELECT n,seconds,alert FROM pads ORDER BY h").fetchall(),
-                         [(2, 0, "armed"), (1, 43200, "armed"), (0, 0, "armed")])
+        self.assertEqual(
+            db.execute("SELECT n,seconds,alert FROM pads ORDER BY h").fetchall(),
+            [(2, 0, "armed"), (1, 43200, "armed"), (0, 0, "armed")],
+        )
 
     def test_restart(self):
         with tempfile.TemporaryDirectory() as folder:

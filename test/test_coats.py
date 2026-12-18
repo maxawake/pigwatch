@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from coats import Coats, load_profiles, decode
+from pigwatch.coats import Coats, decode, load_profiles
 
 
 class Profiles(unittest.TestCase):
@@ -42,6 +42,6 @@ class Profiles(unittest.TestCase):
             frame.fill(0)
             image = decode(src)
             h, w = image.shape[:2]
-            frame[120:120+h, 180:180+w] = image
+            frame[120 : 120 + h, 180 : 180 + w] = image
             self.assertEqual(detector.locate(frame), [(180, 120, w, h)])
             self.assertEqual(detector.labels[180, 120, w, h], "Luna")

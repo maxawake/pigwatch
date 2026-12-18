@@ -4,8 +4,8 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from lastseen import LastSeen, Tracker
-from pigwatch import connect, update
+from pigwatch.lastseen import LastSeen, Tracker
+from pigwatch.pigwatch import connect, update
 
 zones = [(1, [80, 120, 55, 60]), (2, [180, 120, 55, 60]), (3, [280, 120, 55, 60])]
 
@@ -42,7 +42,7 @@ class LastSeenTest(unittest.TestCase):
         self.tracker.step([], 5)
         self.assertEqual(self.tracker.counts(), [2, 1, 0])
         for i in range(3):
-            self.tracker.step([(90, 150)], 6+i/10)
+            self.tracker.step([(90, 150)], 6 + i / 10)
         self.assertEqual(self.tracker.counts(), [1, 1, 0])
 
     def test_reference(self):

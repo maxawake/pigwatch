@@ -10,9 +10,9 @@ from urllib.request import Request, urlopen
 
 import cv2
 
-from coats import load_profiles
-from lastseen import LastSeen
-from vision import Vision
+from pigwatch.coats import load_profiles
+from pigwatch.lastseen import LastSeen
+from pigwatch.vision import Vision
 
 LIMIT = float(os.getenv("MAX_HOURS", "24"))
 DB = "pads.sqlite3"

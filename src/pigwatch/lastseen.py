@@ -1,9 +1,10 @@
-from coats import Coats
 from dataclasses import dataclass
 from math import dist
 
 import cv2
 import numpy as np
+
+from pigwatch.coats import Coats
 
 
 @dataclass
@@ -30,7 +31,7 @@ class Tracker:
 
     def area(self, point):
         a, b = point
-        matches = {h for h, (x, y, w, d) in self.zones if x <= a < x+w and y <= b < y+d}
+        matches = {h for h, (x, y, w, d) in self.zones if x <= a < x + w and y <= b < y + d}
         return next(iter(matches)) if len(matches) == 1 else 0
 
     def step(self, points, t):
@@ -115,19 +116,19 @@ class LastSeen:
         view = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
         if self.coats:
             boxes = self.coats.locate(view)
-            points = [(a+w//2, b+h//2) for a, b, w, h in boxes]
+            points = [(a + w // 2, b + h // 2) for a, b, w, h in boxes]
             for a, b, w, h in boxes:
                 name = self.coats.labels[a, b, w, h]
                 if name:
-                    cv2.putText(view, name, (a, b-3), 0, 0.35, (50, 230, 120), 1, cv2.LINE_AA)
-                cv2.rectangle(view, (a, b), (a+w, b+h), (50, 230, 120), 1)
+                    cv2.putText(view, name, (a, b - 3), 0, 0.35, (50, 230, 120), 1, cv2.LINE_AA)
+                cv2.rectangle(view, (a, b), (a + w, b + h), (50, 230, 120), 1)
         else:
             img = gray(view)
             differences = [cv2.absdiff(img, ref) for ref in self.refs]
             match = int(np.argmin([np.mean(d) for d in differences]))
             mask = cv2.threshold(differences[match], self.config.get("contrast", 24), 255, cv2.THRESH_BINARY)[1]
             x, y, w, h = self.config.get("cage", [20, 72, 590, 176])
-            mask = mask[y:y+h, x:x+w]
+            mask = mask[y : y + h, x : x + w]
             if np.mean(mask) > 45 or match != self.current:
                 self.current = match
                 self.resume = t + 1
@@ -147,11 +148,11 @@ class LastSeen:
             points = []
             for a, b, width, height, size in cv2.connectedComponentsWithStats(mask)[2][1:].tolist():
                 if self.config.get("min_area", 125) <= size <= self.config.get("max_area", 2600):
-                    points.append((x+a+width//2, y+b+height//2))
-                    cv2.rectangle(view, (x+a, y+b), (x+a+width, y+b+height), (50, 230, 120), 1)
+                    points.append((x + a + width // 2, y + b + height // 2))
+                    cv2.rectangle(view, (x + a, y + b), (x + a + width, y + b + height), (50, 230, 120), 1)
         for house, (a, b, width, height) in self.zones:
-            cv2.rectangle(view, (a, b), (a+width, b+height), (255, 190, 60), 1)
-            cv2.putText(view, f"H{house}", (a, b-3), 0, 0.45, (255, 190, 60), 1)
+            cv2.rectangle(view, (a, b), (a + width, b + height), (255, 190, 60), 1)
+            cv2.putText(view, f"H{house}", (a, b - 3), 0, 0.45, (255, 190, 60), 1)
         if len(points) > 3:
             for p in self.tracker.tracks:
                 p.mixed = True
@@ -160,7 +161,7 @@ class LastSeen:
         events = self.tracker.step(points, t)
         for i, p in enumerate(self.tracker.tracks, 1):
             label = f"{i} {p.state}" + (f" H{p.house}" if p.house else "")
-            cv2.putText(view, label, (12+205*(i-1), 335), 0, 0.5, (245, 245, 245), 1)
+            cv2.putText(view, label, (12 + 205 * (i - 1), 335), 0, 0.5, (245, 245, 245), 1)
             if p.point and p.state == "visible":
                 cv2.putText(view, str(i), p.point, 0, 0.55, (0, 180, 255), 2)
         return view, events
