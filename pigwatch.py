@@ -10,9 +10,9 @@ from urllib.request import Request, urlopen
 
 import cv2
 
-from vision import Vision
-from lastseen import LastSeen
 from coats import load_profiles
+from lastseen import LastSeen
+from vision import Vision
 
 LIMIT = float(os.getenv("MAX_HOURS", "24"))
 DB = "pads.sqlite3"
@@ -22,7 +22,9 @@ def connect(path=DB):
     db = sqlite3.connect(path, timeout=10)
     with db:
         db.execute("CREATE TABLE IF NOT EXISTS pads(h INTEGER PRIMARY KEY, n INTEGER, seconds REAL, alert TEXT)")
-        db.execute("CREATE TABLE IF NOT EXISTS events(t REAL, house INTEGER, action TEXT, occupants INTEGER, hours REAL)")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS events(t REAL, house INTEGER, action TEXT, occupants INTEGER, hours REAL)"
+        )
         db.execute("CREATE TABLE IF NOT EXISTS sightings(id INTEGER PRIMARY KEY,state,house,x,y,seen,updated)")
         db.executemany("INSERT OR IGNORE INTO pads VALUES(?,0,0,'armed')", [(1,), (2,), (3,)])
     return db
@@ -86,7 +88,7 @@ def camera():
 
 
 def counts_now(db):
-    return [n for n, in db.execute("SELECT n FROM pads ORDER BY h")]
+    return [n for (n,) in db.execute("SELECT n FROM pads ORDER BY h")]
 
 
 def detector(specs, counts):
@@ -95,6 +97,7 @@ def detector(specs, counts):
 
 def monitor(specs):
     import fcntl
+
     lock = open("watch.lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     db = connect()
@@ -166,10 +169,10 @@ def show(db, replaying=False):
         if seen is not None:
             when = f"{seen:.2f}s" if replaying else datetime.fromtimestamp(seen, timezone.utc).isoformat()
         area = f"H{h}" if h else "outside house areas"
-        age = "" if replaying else f" (tracker updated {time.time()-updated:.0f}s ago)"
+        age = "" if replaying else f" (tracker updated {time.time() - updated:.0f}s ago)"
         print(f"Track {i} {state} | {area} | {x},{y} at {when}{age}")
     for h, n, seconds, alert in db.execute("SELECT * FROM pads ORDER BY h"):
-        print(f"House {h}   {n} inside   {seconds/3600:.4f} / {LIMIT:g} pig-hours   {alert}")
+        print(f"House {h}   {n} inside   {seconds / 3600:.4f} / {LIMIT:g} pig-hours   {alert}")
 
 
 def main():

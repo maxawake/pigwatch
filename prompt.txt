@@ -1,0 +1,295 @@
+I am developing a Python computer vision application called Pigwatch to monitor the cumulative occupancy of my guinea pigs' houses and notify me when their absorbent pads need replacing.
+
+Please continue developing the existing project rather than starting from scratch. The latest version is pigwatch-teach.zip. Read the existing source code and README.md before making changes. Keep me involved in architectural decisions and ask questions when necessary.
+
+PROJECT GOAL
+
+I have three guinea pigs and three distinct wooden houses in an enclosure monitored by a stationary Tapo IP security camera. The guinea pigs use the houses irregularly, so some pads require replacement more frequently than others.
+
+I want to measure cumulative guinea-pig hours independently for each physical house.
+
+One guinea pig occupying a house for one hour adds one pig-hour. Two guinea pigs occupying it for one hour add two pig-hours.
+
+The initial configurable threshold is MAX_HOURS=24 per house. When reached, Home Assistant should send a notification. After replacing a pad, I manually reset that house's accumulated hours.
+
+HARDWARE AND SOFTWARE
+
+- Ubuntu server with Intel i7, 16 GB RAM and no GPU
+- Raspberry Pi 5 running Home Assistant OS
+- Tapo IP camera providing an RTSP stream
+- Approximately 15–20 FPS
+- Automatic switching between daylight and infrared night vision
+- Python, OpenCV, NumPy and SQLite
+- Home Assistant REST API for notifications
+- systemd service for continuous operation
+- Credentials stored locally in settings.env
+
+Prefer lightweight CPU-based computer vision techniques. Avoid unnecessary dependencies and neural network training unless classical computer vision proves insufficient.
+
+ENCLOSURE
+
+There are three guinea pigs, three houses, several tunnels, a sofa and a raised kitchen area on the right.
+
+The houses are currently on the left side of the enclosure.
+
+H1 is the large dark wooden house at the front left.
+H2 is the smaller house with a peaked roof and cross-shaped window at the back.
+H3 is the light wooden house with a striped roof in the middle.
+
+The tunnels, sofa and kitchen are less important and currently do not need occupancy counters.
+
+The enclosure is occasionally rearranged. Houses can move and sometimes rotate. Each house is visually distinct. Occupancy counters should remain associated with the physical house when it moves, assuming the pad moves with it.
+
+Significant rotations are uncommon. I am happy to manually teach new orientations when necessary.
+
+CURRENT IMPLEMENTATION
+
+pigwatch.py
+
+Main application handling RTSP acquisition, reconnection, timestamps, SQLite persistence, occupancy accounting, Home Assistant notifications, video recording, offline replay and CLI commands.
+
+vision.py
+
+Original entrance detection method using two manually defined rectangular regions per doorway. The sequence in which the regions become occupied and clear determines whether a guinea pig enters or exits.
+
+This method is retained as an alternative.
+
+lastseen.py
+
+The preferred tracking approach.
+
+It currently uses background subtraction against an empty enclosure reference image, grayscale differences, morphological filtering and connected components to detect guinea-pig-sized objects.
+
+It supports multiple background reference images for different lighting conditions.
+
+The tracker maintains three temporary tracking slots with states including new, visible, missing, hidden and unknown.
+
+A detection must persist for three frames before becoming visible.
+
+When a guinea pig disappears, its last known position is evaluated.
+
+If its last detected center was within a house region and it remains missing for two seconds, the tracker assumes it entered that house and increments its occupancy.
+
+If the animal disappears elsewhere, it becomes unknown.
+
+While hidden inside a house, occupancy continues accumulating indefinitely, even when there is no visible movement.
+
+When a guinea pig reappears near the same house and is detected consistently, the tracker attempts to associate it with the hidden occupant and decrements occupancy.
+
+Overlapping house regions are treated as ambiguous. There is also some handling of merged detections.
+
+The method is still experimental and needs validation against real footage.
+
+coats.py
+
+Experimental appearance-based guinea pig detection using OpenCV template matching.
+
+Each guinea pig can have multiple reference images representing different orientations and appearances.
+
+The algorithm uses TM_SQDIFF and compares root mean square pixel errors. It first searches locally near the previous detection and falls back to a wider enclosure search when tracking is lost.
+
+Different template sizes are supported.
+
+The three existing placeholder profiles are called Fluffy, Stripe and White.
+
+Fluffy is a shaggy brown/gray guinea pig.
+Stripe is gray with a pale stripe.
+White is predominantly white with a dark eye patch.
+
+Coat matching is currently available only during offline replay. It has not yet been integrated into live RTSP monitoring.
+
+Profile names represent appearance matches. Reliable persistent individual identity tracking has not yet been established.
+
+houses.py
+
+House recognition using multiscale normalized grayscale template matching with OpenCV.
+
+The algorithm searches for each physical house independently at eight different scales. It rejects insufficiently confident or ambiguous matches.
+
+Reference images are stored in the views directory.
+
+House recognition currently runs on demand after rearranging the enclosure. The generated house-map.jpg can be reviewed before applying the new configuration.
+
+Additional orientations can be taught manually. Existing reference images are retained.
+
+The physical house IDs and accumulated hours remain unchanged when updating their locations.
+
+New empty background reference images are required after rearranging the enclosure.
+
+HTML CALIBRATION TOOLS
+
+calibrate.html
+
+Defines entrance and exit detection regions for the original doorway detection method.
+
+areas.html
+
+Allows drawing rectangular house regions for the last-seen tracking method and exports areas.json.
+
+teach.html
+
+Allows teaching additional reference images and orientations for individual houses.
+
+teach_pigs.html
+
+Recently implemented standalone browser interface for teaching guinea pig appearances.
+
+It supports:
+
+- Opening photos and videos
+- Pausing and navigating videos
+- Drawing bounding boxes around distinctive fur patterns
+- Three editable guinea pig profiles
+- Multiple reference images per profile
+- Different reference image dimensions
+- Separate daylight and infrared collections
+- Adding, removing and undoing removal of examples
+- Importing and exporting pigs.json
+
+The existing five daylight reference images are embedded in the HTML file.
+
+The exported pigs.json contains the cropped PNG images encoded in base64, so additional image files are unnecessary.
+
+All calibration tools operate locally.
+
+DATABASE
+
+SQLite database named pads.sqlite3.
+
+The pads table contains three rows with the current occupancy, accumulated pig-seconds and notification status of each house.
+
+The sightings table contains the latest tracking state, location and timestamp for each tracking slot. Existing rows are overwritten.
+
+The events table stores entries, exits, resets, corrections, camera interruptions and other relevant events.
+
+Video frames are not stored in SQLite.
+
+The database is currently updated approximately once per second and immediately when events occur.
+
+Accumulated occupancy is calculated using the previous occupant count multiplied by elapsed monotonic time.
+
+Camera downtime is excluded from accumulation.
+
+Resetting a pad clears its accumulated time and rearms its notification while preserving historical events.
+
+Automatic event retention and cleanup have been discussed but have not yet been implemented. A possible solution would be retaining 90 days of events and deleting older records once a day.
+
+HOME ASSISTANT
+
+Currently uses the Home Assistant REST API and persistent_notification.create.
+
+Notifications have stable IDs per house and are retried every 15 seconds if delivery fails.
+
+The notification should only trigger once per pad replacement cycle.
+
+Manual occupancy correction and pad resets are currently available through the CLI.
+
+Potential future improvements include Home Assistant sensors for accumulated hours, current occupancy, camera availability and reset buttons.
+
+TESTING AND EXISTING FOOTAGE
+
+I provided a roughly 67-second daylight recording named 1797159038556_0.mp4.
+
+The recording contains 1005 frames at approximately 15 FPS and 1920x1080 resolution.
+
+All three guinea pigs remain together in the kitchen area on the right during this recording. No actual house entries or exits occur.
+
+The application currently processes resized 640x360 frames.
+
+The original background subtraction approach performed poorly when using the first frame as a reference because all three guinea pigs were already visible.
+
+The appearance-based detector, after calibration using samples from this recording, produced the following results:
+
+3 visible tracks in 931 frames
+2 visible tracks in 64 frames
+1 visible track in 8 frames
+0 visible tracks in 2 frames
+
+This corresponds to approximately 92.6% of frames containing three detected tracks.
+
+No false house entries were recorded.
+
+These results were obtained using the same recording used for calibration. They are not independent validation and do not establish reliable identity tracking.
+
+House recognition successfully detected all three houses in a later frame of the daylight recording and passed simulated translation and scaling tests.
+
+The latest implementation passed 16 automated tests. The teach_pigs.html interface was also tested in Chromium using the supplied video.
+
+Real house crossings, actual rearrangements, infrared detection, live camera operation and end-to-end Home Assistant delivery still require validation.
+
+EXISTING COMMANDS
+
+python -m unittest
+python pigwatch.py snapshot
+python pigwatch.py record 60
+python pigwatch.py run
+python pigwatch.py status
+python pigwatch.py history
+python pigwatch.py reset 2
+python pigwatch.py set 2 1
+python pigwatch.py test-ha
+
+Offline replay:
+
+python pigwatch.py replay video.mp4
+python pigwatch.py replay video.mp4 --coats
+python pigwatch.py replay video.mp4 --coats --infrared
+python pigwatch.py replay video.mp4 --profiles pigs.json
+
+House recognition:
+
+python houses.py camera.jpg
+python houses.py camera.jpg --apply
+python houses.py camera.jpg --teach marks.json
+
+Replay uses an in-memory database, creates review.avi and does not send notifications.
+
+IMPORTANT OPEN PROBLEMS
+
+The biggest challenge is preventing occupancy drift when guinea pigs become occluded, walk behind houses, overlap, disappear into tunnels or leave houses without being detected.
+
+We discussed implementing a global consistency check based on the known total number of guinea pigs:
+
+visible + hidden + unknown = 3
+
+For example, if all three guinea pigs are reliably detected outside the houses for a sufficiently long period, all house occupancy counters should return to zero without resetting accumulated pig-hours.
+
+This automatic reconciliation has not yet been fully implemented.
+
+Other important improvements include:
+
+- Validate detection on independent recordings with actual entries and exits.
+- Test and improve infrared detection.
+- Investigate combining appearance matching, background subtraction and temporal tracking.
+- Integrate appearance-based detection into live monitoring once sufficiently reliable.
+- Improve handling of missed exits and false disappearances.
+- Consider confidence scores and temporal hysteresis.
+- Make the number of guinea pigs configurable instead of hardcoding three.
+- Consider automatic periodic house recognition.
+- Implement SQLite event retention if useful.
+- Improve Home Assistant integration and visibility of the monitoring state.
+- Measure CPU usage and optimize processing frequency.
+- Preserve the ability to review annotated recordings offline.
+
+Do not assume that disappearance always means entry into a house. Avoid silently creating incorrect occupancy states.
+
+I will provide additional recordings when the guinea pigs are active, ideally including walking across the enclosure, entering and leaving houses, and infrared footage.
+
+CODING AND COMMUNICATION PREFERENCES
+
+Use Python unless otherwise specified.
+
+Keep code concise and readable. Prefer wide code over unnecessarily long multiline expressions, with a maximum line length of approximately 120 characters.
+
+Do not use block comments or dashed separators.
+Use sparse single-line comments above the relevant code.
+Explain why something is done rather than describing obvious operations.
+Avoid trailing commas in Python lists.
+Do not use np.asarray.
+Avoid unnecessary value-range validation.
+
+Explain algorithms briefly, preferably mathematically when appropriate.
+
+Keep responses concise and conversational. Keep me involved in meaningful decisions and ask questions when something is unclear.
+
+Start by inspecting the existing implementation and identifying any discrepancies between this summary and the actual code. Preserve working functionality and existing tests.
