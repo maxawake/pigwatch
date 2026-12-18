@@ -16,7 +16,7 @@ strong{color:#196759}output{display:block;margin:10px 0}
 <canvas id="view" width="640" height="360"></canvas>
 <button id="save" disabled>Save marks.json</button>
 <button id="undo">Undo last box</button>
-<output id="info">Select camera.jpg to begin. Your image stays on this device.</output>
+<output id="info">Select data/images/camera.jpg to begin. Your image stays on this device.</output>
 <script>
 const el=id=>document.getElementById(id)
 const view=el("view"), ctx=view.getContext("2d"), img=new Image(), house=el("house")
@@ -62,5 +62,6 @@ el("save").onclick=()=>{
  link.href=URL.createObjectURL(new Blob([JSON.stringify(doors,null,2)],{type:"application/json"}))
  link.download="marks.json"
  link.click()
+ el("info").textContent="Place the download in data/config/"+link.download+"."
 }
 </script>

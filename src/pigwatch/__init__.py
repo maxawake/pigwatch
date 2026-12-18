@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from pigwatch!")
+from .pigwatch import main as main

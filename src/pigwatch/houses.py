@@ -8,6 +8,8 @@ from uuid import uuid4
 import cv2
 import numpy as np
 
+from pigwatch.paths import CONFIG, IMAGES, VIEWS
+
 
 def read_image(path):
     frame = cv2.imread(str(path))
@@ -68,31 +70,31 @@ def detect(frame, library):
 
 
 def library():
-    return {i: [cv2.imread(str(p)) for p in Path("views").glob(f"H{i}_*.png")] for i in (1, 2, 3)}
+    return {i: [cv2.imread(str(p)) for p in VIEWS.glob(f"H{i}_*.png")] for i in (1, 2, 3)}
 
 
 def teach(frame, areas):
-    Path("views").mkdir(exist_ok=True)
+    VIEWS.mkdir(exist_ok=True)
     for entry in areas:
         x, y, w, h = entry["box"]
-        path = Path("views") / f"H{entry['house']}_{uuid4().hex[:8]}.png"
+        path = VIEWS / f"H{entry['house']}_{uuid4().hex[:8]}.png"
         if not cv2.imwrite(str(path), frame[y:y+h, x:x+w]):
             raise OSError(path)
         print("Added", path)
 
 
 def configure(frame, boxes):
-    target = Path("areas.json")
+    target = CONFIG / "areas.json"
     settings = json.loads(target.read_text()) if target.exists() else {}
     name = f"empty-{uuid4().hex[:8]}.png"
-    if not cv2.imwrite(name, frame):
-        raise OSError(name)
+    if not cv2.imwrite(str(IMAGES / name), frame):
+        raise OSError(IMAGES / name)
     settings["references"] = [name]
     settings["areas"] = [dict(house=h, box=boxes[h]) for h in (1, 2, 3)]
     if target.exists():
-        target.replace(f"areas-{uuid4().hex[:8]}.bak")
+        target.replace(CONFIG / f"areas-{uuid4().hex[:8]}.bak")
     target.write_text(json.dumps(settings, indent=2))
-    print("Saved areas.json and", name)
+    print("Saved", target, "and", IMAGES / name)
 
 
 def main():
@@ -112,7 +114,8 @@ def main():
         cv2.rectangle(preview, (x, y), (x+w, y+h), color, 2)
         cv2.rectangle(preview, (x, y-27), (x+45, y), color, -1)
         cv2.putText(preview, f"H{house}", (x+5, y-6), 0, 0.66, (15, 25, 33), 2, cv2.LINE_AA)
-    cv2.imwrite("house-map.jpg", preview)
+    if not cv2.imwrite(str(IMAGES / "house-map.jpg"), preview):
+        raise OSError(IMAGES / "house-map.jpg")
     if len(boxes) != 3:
         raise SystemExit("Layout unresolved. Existing settings unchanged. Teach a new view or inspect house-map.jpg.")
     if args.apply:

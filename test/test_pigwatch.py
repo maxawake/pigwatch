@@ -49,7 +49,7 @@ class Test(unittest.TestCase):
         v.process(frame, 0)
         self.assertEqual(v.process(frame + 60, 1)[1], [(0, "lighting")])
 
-    @patch("pigwatch.notify")
+    @patch("pigwatch.pigwatch.notify")
     def test_accounting(self, send):
         db = app.connect(":memory:")
         app.update(db, 0, 0, [(1, "enter"), (1, "enter"), (2, "enter"), (3, "enter")])

@@ -7,13 +7,14 @@ from unittest.mock import patch
 import numpy as np
 
 from pigwatch.coats import Coats, decode, load_profiles
+from pigwatch.paths import CONFIG, ROOT
 
 
 class Profiles(unittest.TestCase):
     def setUp(self):
-        html = Path("teach_pigs.html").read_text()
+        html = (ROOT / "web/teach_pigs.html").read_text()
         self.data = json.loads(re.search(r"let data=(.+)", html)[1])
-        self.config = json.loads(Path("kitchen.json").read_text())
+        self.config = json.loads((CONFIG / "kitchen.json").read_text())
 
     def profiles(self, ir=False):
         with patch.object(Path, "read_text", return_value=json.dumps(self.data)):

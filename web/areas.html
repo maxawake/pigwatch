@@ -16,7 +16,7 @@ strong{color:#196759}output{display:block;margin:10px 0}
 <canvas id="view" width="640" height="360"></canvas>
 <button id="save" disabled>Save areas.json</button>
 <button id="undo">Undo last box</button>
-<output id="info">Select camera.jpg to begin. Your image stays on this device.</output>
+<output id="info">Select data/images/empty.jpg to begin. Your image stays on this device.</output>
 <script>
 const el=id=>document.getElementById(id)
 const view=el("view"), ctx=view.getContext("2d"), img=new Image(), house=el("house")
@@ -32,7 +32,7 @@ function draw(extra){
  })
  house.disabled=false
  el("save").disabled=house.disabled||new Set(boxes.map(b=>b[0])).size<3
- el("info").textContent=boxes.length+" areas marked. Drag a box for house "+house.value+"."
+ el("info").textContent=boxes.length+" areas marked. Drag a box for house "+house.value+". Keep empty.jpg in data/images/."
 }
 img.onload=()=>{boxes=[];draw()}
 el("photo").onchange=e=>img.src=URL.createObjectURL(e.target.files[0])
@@ -62,5 +62,6 @@ el("save").onclick=()=>{
  link.href=URL.createObjectURL(new Blob([JSON.stringify(doors,null,2)],{type:"application/json"}))
  link.download="areas.json"
  link.click()
+ el("info").textContent="Place the download in data/config/"+link.download+". Keep empty.jpg in data/images/."
 }
 </script>

@@ -12,10 +12,11 @@ import cv2
 
 from pigwatch.coats import load_profiles
 from pigwatch.lastseen import LastSeen
+from pigwatch.paths import CONFIG, IMAGES, ROOT, VIDEOS
 from pigwatch.vision import Vision
 
 LIMIT = float(os.getenv("MAX_HOURS", "24"))
-DB = "pads.sqlite3"
+DB = ROOT / "pads.sqlite3"
 
 
 def connect(path=DB):
@@ -98,7 +99,7 @@ def detector(specs, counts):
 def monitor(specs):
     import fcntl
 
-    lock = open("watch.lock", "w")
+    lock = open(ROOT / "watch.lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     db = connect()
     with db:
@@ -134,7 +135,8 @@ def replay(specs, filename, counts):
     if not cap.isOpened():
         raise SystemExit("Cannot read clip")
     fps = cap.get(cv2.CAP_PROP_FPS) or 15
-    output = cv2.VideoWriter("review.avi", cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 360))
+    VIDEOS.mkdir(parents=True, exist_ok=True)
+    output = cv2.VideoWriter(str(VIDEOS / "review.avi"), cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 360))
     if not output.isOpened():
         raise SystemExit("Cannot write review.avi")
     vision = detector(specs, counts)
@@ -191,12 +193,13 @@ def main():
         cap = camera()
         ok, frame = cap.read()
         cap.release()
-        if not ok or not cv2.imwrite("camera.jpg", cv2.resize(frame, (640, 360))):
+        if not ok or not cv2.imwrite(str(IMAGES / "camera.jpg"), cv2.resize(frame, (640, 360))):
             raise SystemExit("Snapshot failed")
     elif cmd == "record":
         cap = camera()
         fps = cap.get(cv2.CAP_PROP_FPS) or 15
-        name = time.strftime("clip-%Y%m%d-%H%M%S.avi")
+        VIDEOS.mkdir(parents=True, exist_ok=True)
+        name = str(VIDEOS / time.strftime("clip-%Y%m%d-%H%M%S.avi"))
         output = cv2.VideoWriter(name, cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 360))
         if not output.isOpened():
             raise SystemExit("Cannot create recording")
@@ -213,18 +216,18 @@ def main():
     elif cmd == "test-ha":
         notify(0, 0)
     elif cmd in ("run", "replay"):
-        config = Path("areas.json") if Path("areas.json").exists() else Path("doors.json")
+        config = (CONFIG / "areas.json") if (CONFIG / "areas.json").exists() else (CONFIG / "doors.json")
         specs = json.loads(config.read_text()) if config.exists() or not args.coats else {}
         if args.coats:
             if cmd == "run":
                 parser.error("Coat samples are currently for replay only")
-            sample = json.loads(Path("kitchen.json").read_text())
-            profiles = args.profiles or Path("pigs.json")
+            sample = json.loads((CONFIG / "kitchen.json").read_text())
+            profiles = args.profiles or (CONFIG / "pigs.json")
             if profiles.exists() or args.profiles or args.infrared:
                 if not profiles.exists():
                     parser.error(f"Export {profiles} from teach_pigs.html first")
                 sample = load_profiles(sample, profiles, args.infrared)
-            if Path("areas.json").exists():
+            if (CONFIG / "areas.json").exists():
                 sample["areas"] = specs["areas"]
             specs = sample
         if cmd == "run":

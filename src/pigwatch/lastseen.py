@@ -4,6 +4,8 @@ from math import dist
 import cv2
 import numpy as np
 
+from pigwatch.paths import IMAGES
+
 from pigwatch.coats import Coats
 
 
@@ -97,7 +99,7 @@ class LastSeen:
     def __init__(self, config, counts):
         self.config = config
         self.zones = [(item["house"], item["box"]) for item in config["areas"]]
-        self.refs = [gray(cv2.resize(cv2.imread(path), (640, 360))) for path in config.get("references", [])]
+        self.refs = [gray(cv2.resize(cv2.imread(str(IMAGES / path)), (640, 360))) for path in config.get("references", [])]
         self.restart(counts)
 
     def restart(self, counts):

@@ -6,6 +6,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from pigwatch.paths import IMAGES
+
 
 def load_profiles(config, path, infrared=False):
     key = "ir" if infrared else "day"
@@ -51,7 +53,7 @@ class Coats:
             if "images" in sample:
                 patches = [decode(src) for src in sample["images"]]
             else:
-                patches = [cv2.imread(file) for file in [sample["file"]] + sample.get("extra", [])]
+                patches = [cv2.imread(str(IMAGES / file)) for file in [sample["file"]] + sample.get("extra", [])]
             self.samples.append((patches, sample["local"], sample["global"], sample.get("name", "")))
         self.previous = [None] * len(self.samples)
 

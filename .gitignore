@@ -5,3 +5,13 @@ __pycache__
 *.pyo
 *.sqlite3
 *.log
+settings.env
+watch.lock
+data/videos/
+data/config/*.bak
+data/config/pigs.json
+data/images/camera.jpg
+data/images/empty*.png
+data/images/empty.jpg
+data/images/day.jpg
+data/images/night.jpg
