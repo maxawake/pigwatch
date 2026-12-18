@@ -8,27 +8,52 @@ Run `uv sync --locked` in the checkout and activate it with `source .venv/bin/ac
 
 If upgrading from the flat layout, move your existing JSON and image files into these directories before restarting the monitor.
 
-**Teach pigs from a photo or video**
+**Coat samples**
 
-Open web/teach_pigs.html directly in a modern browser. It works offline and starts with daylight examples from the kitchen, sample01 and front-facing recordings. The names Loki, Dolly and Poppy are editable profile names.
+Keep cropped images in `data/images/coats/Loki/`, `data/images/coats/Poppy/` and `data/images/coats/Dolly/`. Pigwatch reads all PNG, JPEG, BMP and WebP files in each named directory when tracking starts. The filename has no effect on identity. Infrared crops live in a separate `ir/` subfolder for each pig. The thresholds in config.json still apply to the corresponding name.
 
-1. If you have saved examples already, import your latest pigs.json first. Open a photo or video from the camera. Dragging pauses playback. The arrow keys step by 0.1 seconds when the frame has focus. If a browser cannot open an AVI recording, use a camera snapshot or convert the clip with FFmpeg using `ffmpeg -i recording.avi -an -pix_fmt yuv420p -c:v libx264 recording.mp4`.
-2. Select the pig and lighting. Draw tightly around a distinctive fur pattern. The page scales the whole view to the same 640 by 360 frame as replay. Use an uncropped camera view. Review the thumbnail and choose Add example. Examples can have different sizes. Include several poses. Replace a pig by removing its old samples in both lighting tabs, changing its name and adding new examples.
-3. Export pigs.json and place it in `data/config/`. This one file contains names and cropped PNGs. Keep it private. The page does not save edits between sessions. A new export replaces the whole collection when installed. Keep a backup of your previous file.
-4. After installation, run the appropriate replay command from the project directory. Daylight is the default. Choose infrared explicitly for night clips. Each run overwrites data/videos/review.avi.
+1. Open [Teach pigs](web/teach_pigs.html) locally. In a browser with directory access, select **Open coats folder** and choose `data/images/coats/`. The page loads the existing galleries.
+2. Open an uncropped camera image or video, choose the pig and lighting, and drag around a distinctive patch. Drawing pauses playback. The arrow keys step by 0.1 seconds. Keep bedding and other pigs out. The page scales the camera view to the tracker’s 640 × 360 coordinates.
+3. Choose **Save PNG** to append the next number, such as `Loki/023.png` or `Poppy/ir/001.png`. Hiding a thumbnail only changes the gallery. To retire a sample, move the file out of that folder.
+4. If direct folder access is unavailable, choose **Download PNG** and move the downloaded image to the indicated folder. Start a new replay or restart the monitor to load the changes.
 
-```bash
-pigwatch replay day.mp4 --coats
-pigwatch replay night.mp4 --coats --infrared
-```
+For older JSON collections, use `pigwatch replay day.mp4 --profiles data/config/pigs.json` or the same option with `run`. Only an explicit `--profiles` overrides the folders. Use `--infrared` for night recordings. Lighting selection is manual and profiles without samples in that mode are skipped.
 
-For a separate collection use `pigwatch replay day.mp4 --profiles another.json`. Missing examples for one lighting mode skip that profile. If pigs.json is absent, daylight replay uses the templates listed in config.json. Coat matching is experimental and replay-only. Live monitoring uses pig-sized differences against a clean reference image. Both feed the same last-seen tracker.
+**Video files**
+
+Install FFmpeg with libx264 on the machine running `record` or `replay` (on Ubuntu, `sudo apt install ffmpeg`). Both commands write silent H.264 MP4 files at 640 × 360 in `data/videos/`. Existing AVI inputs can still be replayed. Each successful replay replaces `review.mp4`.
+
+**Home Assistant dashboard**
+
+Pigwatch uses native Home Assistant tiles and buttons. SQLite remains the source of the counters. The dashboard is optional and needs no custom frontend resource or inbound connection to Pigwatch.
+
+1. Merge [helpers.yaml](home-assistant/helpers.yaml) into Home Assistant’s `configuration.yaml`. If you already have an `input_button:` section, copy just the three entries under it. Reload input buttons or restart Home Assistant. Alternatively, create three [button helpers](https://www.home-assistant.io/integrations/input_button/) using the exact entity IDs `input_button.pigwatch_reset_h1`, `input_button.pigwatch_reset_h2` and `input_button.pigwatch_reset_h3`.
+2. Add `HA_DASHBOARD=1` to Pigwatch’s private `settings.env` alongside HA_URL and HA_TOKEN. The token must have permission to [publish states](https://contributors.home-assistant.io/core/internals/rest-api/#post-apistatesentity_id) and read the buttons. Keep credentials off the dashboard. Restart `pigwatch run` or its user service.
+3. Check Developer Tools → States for `sensor.pigwatch_h1`, `sensor.pigwatch_h2` and `sensor.pigwatch_h3`. In your dashboard editor, add a Manual card and paste [card.yaml](home-assistant/card.yaml). Its [tile cards](https://www.home-assistant.io/dashboards/tile/) show pig-hours, occupancy, pad status and update age.
+4. After changing a pad, confirm **Reset H1**, **Reset H2** or **Reset H3**. The next sync clears only that pad’s usage, rearms its alert, and requests dismissal of the old notification. Occupancy stays unchanged. Check that the selected total returns to zero or starts increasing again if occupied.
+
+The monitor syncs about every ten seconds. The first successful poll establishes each button’s baseline and ignores older presses. Subsequent timestamps are saved in SQLite so a restart cannot repeat a reset. Wait for the initial sync before pressing a button. A press during an outage can be processed after reconnection. Hours reset when the request is processed. If Pigwatch stops, the last published values can remain visible until it reconnects. Check the update age. A disconnected camera shows “Camera offline” while the dashboard worker is running. Replays never publish states or consume reset requests.
+
+**Search region and timing**
+
+The magenta ROI in review.mp4 shows the coat search rectangle. Edit `cage` in `data/config/config.json` as [left, top, width, height] in the resized 640 × 360 view. The default [20, 75, 560, 170] covers the floor and kitchen. Allow room for the whole coat patch, including when a pig stands near a wall. House recognition runs independently.
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| live_fps | 10 | Target live detection rate. The camera reader keeps only the newest frame. Replay analyzes every frame. |
+| delay | 0.5 s | Time missing in a unique house area before entry confirmation. |
+| house_interval | 0.2 s | Check near a hidden pig’s house. For the first 0.8 seconds after entry, check every processed frame. |
+| unknown_interval | 0.6 s | Search the whole ROI for an unlocated pig. |
+| global_interval | 5 s | Recheck the whole ROI for tracked or hidden pigs. |
+| layout_interval | 300 s | Refresh automatic house locations. |
+
+Each visible pig gets a local search within 22 pixels of its last match. The search expands during a brief loss. The last successful template goes first. A match with root mean square error at most 65% of its threshold skips the remaining templates. Otherwise Pigwatch checks all examples. Temporary slots account for three animals. If all slots are accounted for, unidentified hidden pigs can be sought near their houses. Three distinct, confident coat matches outside every house for at least one second and three observations clear stale occupancy counts while retaining accumulated usage.
 
 **House registration after rearranging the cage**
 
 Use the same physical IDs as the included data/images/house-map.jpg. H1 is the dark house, H2 the peaked roof and cross window, H3 the striped roof. These IDs stay with the pads when you move the houses. Check the original numbers if you have already logged time. The tool leaves SQLite untouched.
 
-Install the dependencies below. Use the project directory with settings loaded. Stop monitoring before moving the houses. Take a clean snapshot after the move with no pigs visible, so the same frame can serve as the new background.
+Install the dependencies below. Use the project directory with settings loaded. Stop monitoring before moving the houses. Take a snapshot after the move with the house features visible.
 
 ```bash
 systemctl --user stop pigwatch
@@ -38,20 +63,17 @@ python -m pigwatch.houses data/images/camera.jpg
 
 Open data/images/house-map.jpg. Matching runs on demand. The program searches across the enclosure at eight scales using normalized grayscale correlation. The scores are similarities, not probabilities. A missing, ambiguous or conflicting match blocks application. Always check the boxes because an incorrect match can still score well. The included samples come from the daylight video. Infrared, different sides and changes in perspective may need additional examples.
 
-If a house turns or fails to match, open web/teach.html in a browser. Load that same camera.jpg, select its physical ID and drag one box around the house. Download marks.json to `data/config/`. Use the following command and inspect the new map. It adds samples under `data/images/views/` while preserving older ones.
+If a house turns or fails to match, open web/teach_houses.html in a browser. Load that same camera.jpg, select its physical ID and drag one box around the house. Download marks.json to `data/config/`. Use the following command and inspect the new map. It adds samples under `data/images/views/` while preserving older ones.
 
 ```bash
 python -m pigwatch.houses data/images/camera.jpg --teach data/config/marks.json
 ```
 
-Once satisfied, apply the map using the same empty photo. This backs up an existing areas.json and switches to last-seen tracking with a new background. The service reads changes at startup. Existing pig-hours and occupant counts persist. Correct the counts with set if needed. If running in the foreground, use Ctrl+C to stop and pigwatch run to start.
+For automatic recognition, leave `data/config/areas.json` absent and restart monitoring. Pigwatch checks the layout on startup, after a stream gap and periodically. It extends detected boxes by six pixels on each side. An unresolved layout pauses new entry inference and retries after five seconds. Existing occupants continue accumulating time.
 
-```bash
-python -m pigwatch.houses data/images/camera.jpg --apply
-systemctl --user start pigwatch
-```
+To pin areas manually, open `web/manual_house.html` and draw boxes around the last visible positions. Install its areas.json in data/config. Coat matching uses those boxes instead of periodic recognition and ignores the references field. Remove or move that file after rearranging the houses to resume automatic detection. Check current occupancy with `pigwatch status` and correct it with `pigwatch set` if needed.
 
-Capture fresh daytime and infrared backgrounds after each rearrangement for 24-hour use. Add the second filename to references in areas.json as described below. Old backgrounds contain the previous furniture positions. Box overlaps stay ambiguous. House outlines can differ from where a pig disappears. Adjust the tracking zones in areas.json if replay shows a systematic offset. Test the map on real entries before trusting the totals.
+For optional background subtraction, use an empty photo and run `python -m pigwatch.houses data/images/camera.jpg --apply` to save a reference and fixed areas. Use `pigwatch run --background` or `pigwatch replay clip.mp4 --background`. Refresh the reference after moving furniture. This mode uses the cage and reference settings from areas.json.
 
 **Replay Loki’s short visit to H3**
 
@@ -63,17 +85,13 @@ pigwatch replay data/videos/sample01.mp4 --coats --inside 1 0 0
 
 Dolly starts hidden in H1. The initial count supplies no identity. Check that Poppy stays in the kitchen, Loki disappears at H3, reappears near the other side and finally disappears at H2. Replay uses an in-memory database and never contacts Home Assistant.
 
-Open data/videos/review.avi. Blue boxes show house areas. Green boxes mark every detected patch, including tentative detections. Labels show a coat profile or “Pig” for background detections. The numbers are temporary tracking slots. The bottom of the frame shows occupancy and accumulated pig-seconds for each pad. Divide by 3600 for pig-hours.
+Open data/videos/review.mp4. Blue boxes show house areas. Green boxes mark every detected patch, including tentative detections. Labels show a coat profile or “Pig” for background detections. The numbers are temporary tracking slots. The bottom of the frame shows occupancy and accumulated pig-seconds for each pad. Divide by 3600 for pig-hours.
 
-When areas.json is absent, replay selects coat matching and locates all three houses in the first frame. It extends each detected box by six pixels to include coat centers just outside the house. If any house is unresolved, replay annotates detections without inferring entries. With areas.json installed, replay uses its areas and delay, and defaults to background detection unless you pass --coats.
-
-The bundled config.json uses a 0.5 second disappearance delay to capture short visits. A shorter delay increases the risk of false entries. An entry counts from confirmation, and an exit takes three detections to confirm. These timestamps approximate physical occupancy. The templates and settings were calibrated on the same recordings. Test other footage before trusting the totals.
-
-OpenCV compares squared color differences within 22 pixels of the previous match or across the enclosure after a miss. The local and global settings in config.json limit the root mean square pixel error. Nearby matches may merge. Coat names are estimates. Changes in pose, camera position, lighting or scale can cause missed detections or false matches.
+Entry and exit times are estimates. A shorter disappearance delay increases false-entry risk. The templates and settings were calibrated on the same recordings. Test other footage before trusting the totals. A zero-track warning means there were no confirmed detections. Check the lighting mode, examples and search rectangle before interpreting the occupancy.
 
 **Pigwatch on Ubuntu**
 
-Use a fixed camera and the same view for setup and monitoring. The three IDs refer to the three houses on the left. Choose a consistent numbering and ignore the sofa and tunnels. Each pad starts at zero and triggers a Home Assistant persistent notification at 24 cumulative pig-hours. Two pigs sharing a house for one hour add two pig-hours. This is a motion heuristic. It cannot identify animals or see through a wall.
+Use a fixed camera and the same view for setup and monitoring. The three IDs refer to the three houses on the left. Choose a consistent numbering and ignore the sofa and tunnels. Each pad starts at zero and triggers a Home Assistant persistent notification at 24 cumulative pig-hours. Two pigs sharing a house for one hour add two pig-hours. Coat matches are estimates. Hidden occupancy is inferred from the last sighting.
 
 1. Unzip into your home directory so the project is in ~/pigwatch. Use uv and Python 3.14 or later. Run the following in Bash.
 
@@ -97,20 +115,16 @@ pigwatch snapshot
 
 3. Check Home Assistant's notifications panel for the test. This integration uses the REST action persistent_notification.create. It does not configure phone push.
 
-   For last-seen tracking, take the snapshot with the enclosure set up normally and no pigs visible. Rename camera.jpg to empty.jpg and keep it in `data/images/`. Open web/areas.html in a desktop browser and load empty.jpg. On a headless server copy both to your desktop. Drag one rectangle per house around the places where the center of a pig is last visible. Avoid shared paths, tunnels and the sofa. Save areas.json in `data/config/` on Ubuntu. For 24-hour tracking, repeat the empty snapshot in the other lighting mode, name it night.jpg or day.jpg and add the filename to the references list in areas.json. For example, use `"references": ["empty.jpg", "night.jpg"]`. The closest matching reference is selected automatically.
-
-   Green boxes mark pig-sized differences from the reference. Blue boxes show your house areas. A candidate becomes visible after three consecutive frames. After two seconds missing, a track last seen in exactly one house area becomes hidden and starts adding pad time. A disappearance elsewhere stays unknown. Reappearance in the same area is matched to a hidden slot first when no nearby visible track matches. A single remaining hidden house can also be inferred to have lost an occupant if all other tracks are accounted for. Multiple plausible houses can leave a track unresolved. The numbers are temporary tracking slots, not individual animal identities. Status shows the latest positions and timestamps during a run. After a restart, hidden counts persist but positions are relearned. Use set for animals already hidden at startup.
-
-   In areas.json optional top-level settings include delay in seconds (2), contrast in gray levels (24), min_area and max_area in foreground pixels (125 and 2600), and cage as [left, top, width, height] in the resized 640 by 360 image (default [20, 72, 590, 176] based on the supplied screenshot). Tune on replay. A moved bowl, bedding or shadows can resemble a pig. Similar fur and flooring, overlapping animals and missed exits can cause drift. When too much of the scene changes or more than three candidates appear, detection pauses and previously inferred occupancy continues. Check status and refresh reference images after changing the layout.
+   Check the camera view and make sure the physical houses are recognizable. A candidate becomes visible after three consecutive detections. A disappearance outside a unique house stays unknown. A hidden pig’s return takes three detections to confirm. Status shows the latest positions and timestamps during a run. Counts persist across restarts. Positions are relearned.
 
 4. Record a short sample when a crossing is likely. Replace the filename with the one printed by record. Initial counts are in house order. Replay uses a temporary database and never contacts Home Assistant.
 
 ```bash
 pigwatch record 60
-pigwatch replay data/videos/clip-example.avi --inside 0 0 0
+pigwatch replay data/videos/clip-example.mp4 --inside 0 0 0
 ```
 
-Watch data/videos/review.avi and compare every entry and exit with the printed events. Check the track labels during occlusions. Repeat in daylight and infrared. Replay uses video timestamps with a nominal FPS fallback and includes the final frame’s duration. Each replay overwrites data/videos/review.avi.
+Watch data/videos/review.mp4 and compare every entry and exit with the printed events. Check the track labels during occlusions. Repeat in daylight and infrared. Replay uses video timestamps with a nominal FPS fallback and includes the final frame’s duration. Each replay overwrites data/videos/review.mp4.
 
 5. Start with fresh pads. Set any already occupied houses to their actual counts. The example puts one pig in house 2. Omit that command if all houses are empty. Run in the foreground with Ctrl+C to stop.
 

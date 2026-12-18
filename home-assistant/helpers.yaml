@@ -1,0 +1,10 @@
+input_button:
+  pigwatch_reset_h1:
+    name: Pigwatch reset H1
+    icon: mdi:restore
+  pigwatch_reset_h2:
+    name: Pigwatch reset H2
+    icon: mdi:restore
+  pigwatch_reset_h3:
+    name: Pigwatch reset H3
+    icon: mdi:restore

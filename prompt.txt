@@ -52,7 +52,7 @@ lastseen.py
 
 Pig detection and occupancy tracking.
 
-It currently uses background subtraction against an empty enclosure reference image, grayscale differences, morphological filtering and connected components to detect guinea-pig-sized objects.
+The optional --background mode uses background subtraction against an empty enclosure reference image, grayscale differences, morphological filtering and connected components to detect guinea-pig-sized objects.
 
 It supports multiple background reference images for different lighting conditions.
 
@@ -62,7 +62,7 @@ A detection must persist for three frames before becoming visible.
 
 When a guinea pig disappears, its last known position is evaluated.
 
-If its last detected center was within a unique house region and it remains missing for the configured delay (two seconds by default, 0.5 seconds for bundled coat replay), the tracker assumes it entered that house and increments its occupancy.
+If its last detected center was within a unique house region and it remains missing for the configured delay (two seconds by default, 0.5 seconds for bundled coat tracking), the tracker assumes it entered that house and increments its occupancy.
 
 If the animal disappears elsewhere, it becomes unknown.
 
@@ -90,7 +90,7 @@ Loki is a shaggy brown/gray guinea pig.
 Dolly is gray with a pale stripe.
 Poppy is predominantly white with a dark eye patch.
 
-Coat matching is currently available only during offline replay. It has not yet been integrated into live RTSP monitoring.
+Coat matching is the default for live RTSP monitoring and offline replay. Searches use the rectangular cage ROI, the previous best template and state-dependent timing from config.json.
 
 Profile names represent appearance matches. Reliable persistent individual identity tracking has not yet been established.
 
@@ -102,21 +102,21 @@ The algorithm searches for each physical house independently at eight different 
 
 Reference images are stored in the views directory.
 
-House recognition runs on demand after rearranging the enclosure and on the first frame of coat replay without areas.json. The generated house-map.jpg can be reviewed before applying the new configuration.
+House recognition runs on demand and periodically during tracking without areas.json. The generated house-map.jpg can be reviewed before applying the new configuration.
 
 Additional orientations can be taught manually. Existing reference images are retained.
 
 The physical house IDs and accumulated hours remain unchanged when updating their locations.
 
-New empty background reference images are required after rearranging the enclosure.
+Only the optional --background mode requires new empty images after rearranging the enclosure.
 
 HTML CALIBRATION TOOLS
 
-areas.html
+manual_house.html
 
 Allows drawing rectangular house regions for the last-seen tracking method and exports areas.json.
 
-teach.html
+teach_houses.html
 
 Allows teaching additional reference images and orientations for individual houses.
 
@@ -136,9 +136,9 @@ It supports:
 - Adding, removing and undoing removal of examples
 - Importing and exporting pigs.json
 
-The daylight reference images are embedded in the HTML file.
+Daylight references are numbered images in data/images/coats/<name>/ with infrared examples in the ir subfolder. The page can load and append samples directly through a directory picker.
 
-The exported pigs.json contains the cropped PNG images encoded in base64, so additional image files are unnecessary.
+Optional JSON exports remain available through --profiles.
 
 All calibration tools operate locally.
 
@@ -174,7 +174,7 @@ The notification should only trigger once per pad replacement cycle.
 
 Manual occupancy correction and pad resets are currently available through the CLI.
 
-Potential future improvements include Home Assistant sensors for accumulated hours, current occupancy, camera availability and reset buttons.
+HA_DASHBOARD=1 enables REST state publication and per-house reset buttons. The native dashboard and helper YAML are in home-assistant/.
 
 TESTING AND EXISTING FOOTAGE
 
@@ -232,7 +232,7 @@ python houses.py camera.jpg
 python houses.py camera.jpg --apply
 python houses.py camera.jpg --teach marks.json
 
-Replay uses an in-memory database, creates review.avi and does not send notifications.
+Replay uses an in-memory database, creates H.264 review.mp4 using FFmpeg and does not send notifications.
 
 IMPORTANT OPEN PROBLEMS
 
@@ -244,18 +244,16 @@ visible + hidden + unknown = 3
 
 For example, if all three guinea pigs are reliably detected outside the houses for a sufficiently long period, all house occupancy counters should return to zero without resetting accumulated pig-hours.
 
-This automatic reconciliation has not yet been fully implemented.
+Three confident distinct coat matches outside the houses for one second and at least three observations trigger this correction.
 
 Other important improvements include:
 
 - Validate detection on independent recordings with actual entries and exits.
 - Test and improve infrared detection.
 - Investigate combining appearance matching, background subtraction and temporal tracking.
-- Integrate appearance-based detection into live monitoring once sufficiently reliable.
 - Improve handling of missed exits and false disappearances.
 - Consider confidence scores and temporal hysteresis.
 - Make the number of guinea pigs configurable instead of hardcoding three.
-- Consider automatic periodic house recognition.
 - Implement SQLite event retention if useful.
 - Improve Home Assistant integration and visibility of the monitoring state.
 - Measure CPU usage and optimize processing frequency.

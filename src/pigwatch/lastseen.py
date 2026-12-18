@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from pigwatch.coats import Coats
+from pigwatch.log import logger
 from pigwatch.paths import IMAGES
 
 
@@ -18,12 +19,15 @@ class Track:
     mixed: bool = False
     origin: int = 0
     name: str = ""
+    prior: Track | None = None
 
 
 class Tracker:
     def __init__(self, zones, counts, delay=2):
         self.zones = zones
         self.delay = delay
+        self.outside_since = None
+        self.outside_hits = 0
         self.tracks = [Track(state="hidden", house=h) for h, n in enumerate(counts, 1) for _ in range(n)]
         self.tracks.extend(Track() for _ in range(3 - len(self.tracks)))
 
@@ -36,9 +40,26 @@ class Tracker:
         matches = {h for h, (x, y, w, d) in self.zones if x <= a < x + w and y <= b < y + d}
         return next(iter(matches)) if len(matches) == 1 else 0
 
-    def step(self, points, t, names=None):
+    def outside(self, point):
+        a, b = point
+        return not any(x <= a < x+w and y <= b < y+h for _, (x, y, w, h) in self.zones)
+
+    def step(self, points, t, names=None, confident=False):
         names = names or [""] * len(points)
         events = []
+        if confident and len(set(names)) == 3 and all(names) and self.zones and all(self.outside(q) for q in points):
+            if self.outside_since is None:
+                self.outside_since = t
+                self.outside_hits = 0
+            self.outside_hits += 1
+            if self.outside_hits >= 3 and t - self.outside_since >= 1 and any(self.counts()):
+                for h, n in enumerate(self.counts(), 1):
+                    events.extend([(h, "exit")] * n)
+                self.tracks = [Track(point=q, seen=t, state="visible", hits=3, name=n) for q, n in zip(points, names)]
+                logger.warning("All three coats visible outside for one second. Correcting occupancy.")
+                return events
+        else:
+            self.outside_since = None
         free = set(range(len(points)))
         pairs = {}
         active = [i for i, p in enumerate(self.tracks) if p.state in ("visible", "missing", "new")]
@@ -56,10 +77,7 @@ class Tracker:
             if i in pairs:
                 continue
             if p.state == "new":
-                if p.origin:
-                    p.state, p.house, p.origin = "hidden", p.origin, 0
-                else:
-                    self.tracks[i] = Track()
+                self.tracks[i] = p.prior or Track()
                 continue
             p.state = "missing"
             for k, j in pairs.items():
@@ -76,7 +94,12 @@ class Tracker:
             hidden = [i for i, p in enumerate(self.tracks) if p.state == "hidden" and i not in pairs]
             unknown = [i for i, p in enumerate(self.tracks) if p.state == "unknown" and i not in pairs]
             if names[j]:
-                hidden = [i for i in hidden if self.tracks[i].name in ("", names[j])]
+                if any(p.state == "missing" and p.name == names[j] for p in self.tracks):
+                    continue
+                named = [i for i in hidden if self.tracks[i].name == names[j]]
+                hidden = named or [i for i in hidden if not self.tracks[i].name]
+                if named:
+                    unknown = []
             # A pig may emerge on the opposite side of the same house.
             returning = [i for i in hidden if names[j] and self.tracks[i].name == names[j]
                          and dist(self.tracks[i].point, points[j]) <= 100]
@@ -90,7 +113,7 @@ class Tracker:
             if options:
                 i = options[0]
                 origin = self.tracks[i].house if i in hidden else 0
-                self.tracks[i] = Track(state="new", origin=origin)
+                self.tracks[i] = Track(state="new", origin=origin, prior=self.tracks[i] if origin else None)
                 pairs[i] = j
         for i, j in pairs.items():
             p = self.tracks[i]
@@ -101,6 +124,7 @@ class Tracker:
                 if p.origin:
                     events.append((p.origin, "exit"))
                     p.origin = 0
+                    p.prior = None
                 p.state = "visible"
             if not p.house:
                 p.mixed = False
@@ -114,7 +138,10 @@ def gray(frame):
 class LastSeen:
     def __init__(self, config, counts):
         self.config = config
-        self.zones = [(item["house"], item["box"]) for item in config["areas"]]
+        self.zones = [(item["house"], item["box"]) for item in config.get("areas", [])]
+        self.automatic = "areas" not in config
+        self.next_layout = 0
+        self.cage = config.get("cage", [20, 72, 590, 176])
         self.refs = [gray(cv2.resize(cv2.imread(str(IMAGES / path)), (640, 360))) for path in config.get("references", [])]
         self.restart(counts)
 
@@ -130,17 +157,34 @@ class LastSeen:
             stamp = wall - (t - p.seen) if p.seen is not None else None
             yield i, p.state, p.house, *(p.point or (None, None)), stamp, wall
 
-    def process(self, frame, t):
+    def refresh_layout(self, view, t):
+        from pigwatch.houses import detect, library
+
+        boxes = detect(view, library())
+        if len(boxes) != 3:
+            logger.warning("House layout unresolved. Pausing new entries and retrying in five seconds.")
+            boxes = {}
+        self.next_layout = t + (self.config.get("layout_interval", 300) if boxes else 5)
+        zones = [(h, [x-6, y-6, w+12, d+12]) for h, (x, y, w, d) in boxes.items()]
+        if zones != self.zones:
+            self.zones = self.tracker.zones = zones
+            for p in self.tracker.tracks:
+                if p.state != "hidden":
+                    p.house = 0
+
+    def process(self, frame, t, annotate=True):
         view = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
+        if self.automatic and t >= self.next_layout:
+            self.refresh_layout(view, t)
         boxes = []
         if self.coats:
-            boxes = self.coats.locate(view)
+            boxes = self.coats.locate(view, t, self.tracker)
         else:
             img = gray(view)
             differences = [cv2.absdiff(img, ref) for ref in self.refs]
             match = int(np.argmin([np.mean(d) for d in differences]))
             mask = cv2.threshold(differences[match], self.config.get("contrast", 24), 255, cv2.THRESH_BINARY)[1]
-            x, y, w, h = self.config.get("cage", [20, 72, 590, 176])
+            x, y, w, h = self.cage
             mask = mask[y : y + h, x : x + w]
             if np.mean(mask) > 45 or match != self.current:
                 self.current = match
@@ -151,9 +195,13 @@ class LastSeen:
                         if p.state != "hidden":
                             p.state = "hidden" if p.origin else "unknown"
                             p.house, p.origin = p.origin, 0
+                    if annotate:
+                        self.draw_boxes(view, [], [])
                     return view, [(0, "reference_change")]
             if t < self.resume:
-                cv2.putText(view, "Waiting for stable reference", (20, 280), 0, 0.6, (0, 200, 255), 2)
+                if annotate:
+                    self.draw_boxes(view, [], [])
+                    cv2.putText(view, "Waiting for stable reference", (20, 280), 0, 0.6, (0, 200, 255), 2)
                 return view, []
             self.paused = False
             mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
@@ -163,6 +211,29 @@ class LastSeen:
                     boxes.append((x + a, y + b, width, height))
         points = [(a + w // 2, b + h // 2) for a, b, w, h in boxes]
         names = [self.coats.labels[box] if self.coats else "" for box in boxes]
+        if annotate:
+            self.draw_boxes(view, boxes, names)
+        if len(points) > 3:
+            for p in self.tracker.tracks:
+                p.mixed = True
+            cv2.putText(view, "Too many candidates", (20, 280), 0, 0.6, (0, 200, 255), 2)
+            return view, []
+        confident = self.coats is not None and self.coats.confident
+        events = self.tracker.step(points, t, names, confident)
+        if not annotate:
+            return view, events
+        for i, p in enumerate(self.tracker.tracks, 1):
+            label = f"{i} {p.name or 'Pig'} {p.state}" + (f" H{p.house}" if p.house else "")
+            cv2.putText(view, label, (12 + 205 * (i - 1), 335), 0, 0.5, (245, 245, 245), 1)
+            if p.point and p.state == "visible":
+                cv2.putText(view, str(i), p.point, 0, 0.55, (0, 180, 255), 2)
+        return view, events
+
+    def draw_boxes(self, view, boxes, names):
+        x, y, w, h = self.cage
+        color = (220, 100, 255)
+        cv2.rectangle(view, (x, y), (x+w-1, y+h-1), color, 1)
+        cv2.putText(view, "ROI", (x+2, max(14, y-5)), 0, 0.48, color, 1, cv2.LINE_AA)
         for house, (a, b, width, height) in self.zones:
             cv2.rectangle(view, (a, b), (a + width, b + height), (255, 190, 60), 1)
             cv2.putText(view, f"H{house}", (a, b - 3), 0, 0.45, (255, 190, 60), 1)
@@ -175,15 +246,3 @@ class LastSeen:
                 y = min(view.shape[0] - 4, b + h + 16)
             cv2.putText(view, label, (a, y), 0, 0.45, (0, 0, 0), 3, cv2.LINE_AA)
             cv2.putText(view, label, (a, y), 0, 0.45, (50, 255, 140), 1, cv2.LINE_AA)
-        if len(points) > 3:
-            for p in self.tracker.tracks:
-                p.mixed = True
-            cv2.putText(view, "Too many candidates", (20, 280), 0, 0.6, (0, 200, 255), 2)
-            return view, []
-        events = self.tracker.step(points, t, names)
-        for i, p in enumerate(self.tracker.tracks, 1):
-            label = f"{i} {p.name or 'Pig'} {p.state}" + (f" H{p.house}" if p.house else "")
-            cv2.putText(view, label, (12 + 205 * (i - 1), 335), 0, 0.5, (245, 245, 245), 1)
-            if p.point and p.state == "visible":
-                cv2.putText(view, str(i), p.point, 0, 0.55, (0, 180, 255), 2)
-        return view, events

@@ -55,7 +55,7 @@ class Test(unittest.TestCase):
                     self.assertEqual(result.exit_code, 0, result.output)
                     self.assertIn("House 2   1 inside", result.output)
 
-    @patch("cv2.VideoWriter")
+    @patch("pigwatch.pigwatch.encode_mp4")
     @patch("cv2.VideoCapture")
     @patch("pigwatch.pigwatch.LastSeen")
     def test_replay_timing(self, detector, capture, writer):

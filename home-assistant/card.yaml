@@ -1,0 +1,92 @@
+type: vertical-stack
+cards:
+  - type: heading
+    heading: Pigwatch
+    icon: mdi:pig
+    heading_style: title
+  - type: tile
+    entity: sensor.pigwatch_h1
+    name: H1 · Dark wood
+    color: primary
+    state_content:
+      - state
+      - occupancy
+      - pad
+      - last_updated
+    tap_action:
+      action: more-info
+  - type: tile
+    entity: sensor.pigwatch_h2
+    name: H2 · Peaked roof
+    color: primary
+    state_content:
+      - state
+      - occupancy
+      - pad
+      - last_updated
+    tap_action:
+      action: more-info
+  - type: tile
+    entity: sensor.pigwatch_h3
+    name: H3 · Striped roof
+    color: primary
+    state_content:
+      - state
+      - occupancy
+      - pad
+      - last_updated
+    tap_action:
+      action: more-info
+  - type: heading
+    heading: Pad changed
+    heading_style: subtitle
+    icon: mdi:layers-outline
+  - type: grid
+    columns: 3
+    square: false
+    cards:
+      - type: button
+        entity: input_button.pigwatch_reset_h1
+        name: Reset H1
+        icon: mdi:restore
+        icon_height: 24px
+        show_state: false
+        tap_action:
+          action: perform-action
+          perform_action: input_button.press
+          target:
+            entity_id: input_button.pigwatch_reset_h1
+          confirmation:
+            text: Reset H1 usage for a fresh pad? Occupancy will stay unchanged.
+        hold_action:
+          action: none
+      - type: button
+        entity: input_button.pigwatch_reset_h2
+        name: Reset H2
+        icon: mdi:restore
+        icon_height: 24px
+        show_state: false
+        tap_action:
+          action: perform-action
+          perform_action: input_button.press
+          target:
+            entity_id: input_button.pigwatch_reset_h2
+          confirmation:
+            text: Reset H2 usage for a fresh pad? Occupancy will stay unchanged.
+        hold_action:
+          action: none
+      - type: button
+        entity: input_button.pigwatch_reset_h3
+        name: Reset H3
+        icon: mdi:restore
+        icon_height: 24px
+        show_state: false
+        tap_action:
+          action: perform-action
+          perform_action: input_button.press
+          target:
+            entity_id: input_button.pigwatch_reset_h3
+          confirmation:
+            text: Reset H3 usage for a fresh pad? Occupancy will stay unchanged.
+        hold_action:
+          action: none

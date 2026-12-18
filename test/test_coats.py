@@ -1,5 +1,6 @@
 import json
-import re
+import base64
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -8,18 +9,33 @@ import cv2
 import numpy as np
 
 from pigwatch.coats import Coats, decode, load_profiles
-from pigwatch.paths import CONFIG, IMAGES, ROOT
+from pigwatch.paths import CONFIG, IMAGES
 
 
 class Profiles(unittest.TestCase):
     def setUp(self):
-        html = (ROOT / "web/teach_pigs.html").read_text()
-        self.data = json.loads(re.search(r"let data=(.+)", html)[1])
+        self.data = {"pigs": []}
+        for name in ("Loki", "Dolly", "Poppy"):
+            files = sorted((IMAGES / "coats" / name).glob("*.png"))
+            day = ["data:image/png;base64," + base64.b64encode(p.read_bytes()).decode() for p in files]
+            self.data["pigs"].append({"name": name, "day": day, "ir": []})
         self.config = json.loads((CONFIG / "config.json").read_text())
 
     def profiles(self, ir=False):
         with patch.object(Path, "read_text", return_value=json.dumps(self.data)):
             return load_profiles(self.config, "pigs.json", ir)
+
+    def test_numbered_folders(self):
+        with tempfile.TemporaryDirectory() as folder, patch("pigwatch.coats.IMAGES", Path(folder)):
+            base = Path(folder) / "coats" / "Loki"
+            (base / "ir").mkdir(parents=True)
+            for name, value in (("012.png", 12), ("001.PNG", 1), ("ir/001.png", 99)):
+                cv2.imwrite(str(base / name), np.full((16, 18, 3), value, np.uint8))
+            (base / "notes.txt").write_text("ignore")
+            cfg = {"coats": self.config["coats"][:1]}
+            self.assertEqual([p[0, 0, 0] for p in Coats(cfg).samples[0][0]], [1, 12])
+            cfg["infrared"] = True
+            self.assertEqual([p[0, 0, 0] for p in Coats(cfg).samples[0][0]], [99])
 
     def test_names(self):
         for config in (self.config, self.profiles()):
@@ -34,8 +50,8 @@ class Profiles(unittest.TestCase):
     def test_stacked_pigs(self):
         frame = np.zeros((360, 640, 3), np.uint8)
         detector = Coats(self.config)
-        for name, x, y in (("loki-partial.png", 210, 100), ("dolly-profile.png", 204, 117),
-                           ("poppy-front.png", 100, 120)):
+        for name, x, y in (("coats/Loki/017.png", 210, 100), ("coats/Dolly/003.png", 204, 117),
+                           ("coats/Poppy/004.png", 100, 120)):
             image = cv2.imread(str(IMAGES / name))
             h, w = image.shape[:2]
             frame[y:y+h, x:x+w] = image
