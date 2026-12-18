@@ -1,57 +1,36 @@
-import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import cv2
 import numpy as np
 
 import pigwatch.pigwatch as app
-from pigwatch.vision import Vision
-
-spec = [{"house": 1, "boxes": [[100, 100, 8, 12], [118, 100, 8, 12]]}]
-
-
-def frames():
-    for x in [50] * 6 + list(range(50, 150, 3)) + [150] * 5 + list(range(150, 50, -3)) + [50] * 5:
-        frame = np.full((360, 640, 3), 60, np.uint8)
-        cv2.ellipse(frame, (x, 106), (19, 10), 0, 0, 360, (180, 180, 180), -1)
-        yield frame
 
 
 class Test(unittest.TestCase):
-    def test_video(self):
-        with tempfile.TemporaryDirectory() as folder:
-            filename = folder + "/sample.avi"
-            out = cv2.VideoWriter(filename, cv2.VideoWriter_fourcc(*"MJPG"), 15, (640, 360))
-            for frame in frames():
-                out.write(frame)
-            out.release()
-            camera = cv2.VideoCapture(filename)
-            vision = Vision(spec)
-            events = []
-            for k in range(100):
-                ok, frame = camera.read()
-                if not ok:
-                    break
-                events.extend(vision.process(frame, k / 15)[1])
-            camera.release()
-            self.assertEqual(events, [(1, "enter"), (1, "exit")])
-
-    def test_retreat(self):
-        door = Vision(spec).doors[0]
-        for k, mask in enumerate([0, 0, 0, 1, 3, 1, 0, 0]):
-            self.assertIsNone(door.step(mask, k))
-
-    def test_switch(self):
-        v = Vision(spec)
-        frame = next(frames())
-        v.process(frame, 0)
-        self.assertEqual(v.process(frame + 60, 1)[1], [(0, "lighting")])
+    @patch("cv2.VideoWriter")
+    @patch("cv2.VideoCapture")
+    @patch("pigwatch.pigwatch.LastSeen")
+    def test_replay_timing(self, detector, capture, writer):
+        frame = np.zeros((360, 640, 3), np.uint8)
+        camera = capture.return_value
+        camera.read.side_effect = [(True, frame)] * 3 + [(False, None)]
+        stamps = iter([500, 550, 740])
+        metadata = {cv2.CAP_PROP_FPS: 10, cv2.CAP_PROP_FRAME_COUNT: 3}
+        camera.get.side_effect = lambda key: next(stamps) if key == cv2.CAP_PROP_POS_MSEC else metadata[key]
+        detector.return_value.rows.return_value = []
+        detector.return_value.process.side_effect = [(frame, []), (frame, [(2, "enter")]), (frame, [(2, "exit")])]
+        with tempfile.TemporaryDirectory() as folder, patch.object(app, "VIDEOS", Path(folder)):
+            totals = app.replay({"areas": []}, "clip", [1, 0, 0])
+        self.assertAlmostEqual(totals[0][1], 0.30)
+        self.assertAlmostEqual(totals[1][1], 0.19)
 
     @patch("pigwatch.pigwatch.notify")
     def test_accounting(self, send):
         db = app.connect(":memory:")
+        self.addCleanup(db.close)
         app.update(db, 0, 0, [(1, "enter"), (1, "enter"), (2, "enter"), (3, "enter")])
         app.update(db, 43200, 43200)
         send.side_effect = TimeoutError()

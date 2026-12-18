@@ -4,9 +4,8 @@ from math import dist
 import cv2
 import numpy as np
 
-from pigwatch.paths import IMAGES
-
 from pigwatch.coats import Coats
+from pigwatch.paths import IMAGES
 
 
 @dataclass
@@ -18,6 +17,7 @@ class Track:
     hits: int = 0
     mixed: bool = False
     origin: int = 0
+    name: str = ""
 
 
 class Tracker:
@@ -36,14 +36,19 @@ class Tracker:
         matches = {h for h, (x, y, w, d) in self.zones if x <= a < x + w and y <= b < y + d}
         return next(iter(matches)) if len(matches) == 1 else 0
 
-    def step(self, points, t):
+    def step(self, points, t, names=None):
+        names = names or [""] * len(points)
         events = []
         free = set(range(len(points)))
         pairs = {}
         active = [i for i, p in enumerate(self.tracks) if p.state in ("visible", "missing", "new")]
-        choices = sorted((dist(self.tracks[i].point, q), i, j) for i in active for j, q in enumerate(points))
+        choices = sorted(
+            (dist(self.tracks[i].point, q), i, j) for i in active for j, q in enumerate(points)
+            if not names[j] or names[j] == self.tracks[i].name
+        )
         for distance, i, j in choices:
-            if distance <= 42 and i not in pairs and j in free:
+            limit = 100 if names[j] else 42
+            if distance <= limit and i not in pairs and j in free:
                 pairs[i] = j
                 free.remove(j)
         for i in active:
@@ -51,7 +56,10 @@ class Tracker:
             if i in pairs:
                 continue
             if p.state == "new":
-                self.tracks[i] = Track(state="hidden", house=p.origin) if p.origin else Track()
+                if p.origin:
+                    p.state, p.house, p.origin = "hidden", p.origin, 0
+                else:
+                    self.tracks[i] = Track()
                 continue
             p.state = "missing"
             for k, j in pairs.items():
@@ -67,10 +75,18 @@ class Tracker:
             area = self.area(points[j])
             hidden = [i for i, p in enumerate(self.tracks) if p.state == "hidden" and i not in pairs]
             unknown = [i for i, p in enumerate(self.tracks) if p.state == "unknown" and i not in pairs]
+            if names[j]:
+                hidden = [i for i in hidden if self.tracks[i].name in ("", names[j])]
+            # A pig may emerge on the opposite side of the same house.
+            returning = [i for i in hidden if names[j] and self.tracks[i].name == names[j]
+                         and dist(self.tracks[i].point, points[j]) <= 100]
             same = [i for i in hidden if area and self.tracks[i].house == area]
-            if not same and not unknown and len({self.tracks[i].house for i in hidden}) > 1:
+            if not returning and not same and not unknown and len({self.tracks[i].house for i in hidden}) > 1:
                 continue
-            options = same or unknown or hidden
+            # A distant coat match alone cannot establish that a seeded house emptied.
+            options = returning or same or unknown
+            if not names[j] and self.zones:
+                options = options or hidden
             if options:
                 i = options[0]
                 origin = self.tracks[i].house if i in hidden else 0
@@ -78,7 +94,7 @@ class Tracker:
                 pairs[i] = j
         for i, j in pairs.items():
             p = self.tracks[i]
-            p.point, p.seen = points[j], t
+            p.point, p.seen, p.name = points[j], t, names[j]
             p.house = self.area(p.point)
             p.hits += 1
             if p.hits >= 3:
@@ -116,14 +132,9 @@ class LastSeen:
 
     def process(self, frame, t):
         view = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
+        boxes = []
         if self.coats:
             boxes = self.coats.locate(view)
-            points = [(a + w // 2, b + h // 2) for a, b, w, h in boxes]
-            for a, b, w, h in boxes:
-                name = self.coats.labels[a, b, w, h]
-                if name:
-                    cv2.putText(view, name, (a, b - 3), 0, 0.35, (50, 230, 120), 1, cv2.LINE_AA)
-                cv2.rectangle(view, (a, b), (a + w, b + h), (50, 230, 120), 1)
         else:
             img = gray(view)
             differences = [cv2.absdiff(img, ref) for ref in self.refs]
@@ -147,22 +158,28 @@ class LastSeen:
             self.paused = False
             mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
             mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
-            points = []
             for a, b, width, height, size in cv2.connectedComponentsWithStats(mask)[2][1:].tolist():
                 if self.config.get("min_area", 125) <= size <= self.config.get("max_area", 2600):
-                    points.append((x + a + width // 2, y + b + height // 2))
-                    cv2.rectangle(view, (x + a, y + b), (x + a + width, y + b + height), (50, 230, 120), 1)
+                    boxes.append((x + a, y + b, width, height))
+        points = [(a + w // 2, b + h // 2) for a, b, w, h in boxes]
+        names = [self.coats.labels[box] if self.coats else "" for box in boxes]
         for house, (a, b, width, height) in self.zones:
             cv2.rectangle(view, (a, b), (a + width, b + height), (255, 190, 60), 1)
             cv2.putText(view, f"H{house}", (a, b - 3), 0, 0.45, (255, 190, 60), 1)
+        for (a, b, w, h), name in zip(boxes, names):
+            cv2.rectangle(view, (a, b), (a + w, b + h), (50, 230, 120), 2)
+            label = name or "Pig"
+            y = max(15, b - 4)
+            cv2.putText(view, label, (a, y), 0, 0.45, (0, 0, 0), 3, cv2.LINE_AA)
+            cv2.putText(view, label, (a, y), 0, 0.45, (50, 255, 140), 1, cv2.LINE_AA)
         if len(points) > 3:
             for p in self.tracker.tracks:
                 p.mixed = True
             cv2.putText(view, "Too many candidates", (20, 280), 0, 0.6, (0, 200, 255), 2)
             return view, []
-        events = self.tracker.step(points, t)
+        events = self.tracker.step(points, t, names)
         for i, p in enumerate(self.tracker.tracks, 1):
-            label = f"{i} {p.state}" + (f" H{p.house}" if p.house else "")
+            label = f"{i} {p.name or 'Pig'} {p.state}" + (f" H{p.house}" if p.house else "")
             cv2.putText(view, label, (12 + 205 * (i - 1), 335), 0, 0.5, (245, 245, 245), 1)
             if p.point and p.state == "visible":
                 cv2.putText(view, str(i), p.point, 0, 0.55, (0, 180, 255), 2)

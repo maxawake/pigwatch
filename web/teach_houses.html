@@ -57,9 +57,9 @@ view.onpointerup=e=>{
 }
 el("undo").onclick=()=>{if(boxes.length){house.value=boxes.pop()[0];draw()}}
 el("save").onclick=()=>{
- const doors={areas:boxes.map(b=>({house:b[0],box:b.slice(1)}))}
+ const config={areas:boxes.map(b=>({house:b[0],box:b.slice(1)}))}
  const link=document.createElement("a")
- link.href=URL.createObjectURL(new Blob([JSON.stringify(doors,null,2)],{type:"application/json"}))
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(config,null,2)],{type:"application/json"}))
  link.download="marks.json"
  link.click()
  el("info").textContent="Place the download in data/config/"+link.download+"."

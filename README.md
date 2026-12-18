@@ -10,7 +10,7 @@ If upgrading from the flat layout, move your existing JSON and image files into 
 
 **Teach pigs from a photo or video**
 
-Open web/teach_pigs.html directly in a modern browser. It works offline and starts with five daylight examples from your kitchen clip. The names Fluffy, Stripe and White are editable placeholders for three profiles.
+Open web/teach_pigs.html directly in a modern browser. It works offline and starts with daylight examples from the kitchen and sample01 clips. The names Loki, Dolly and Poppy are editable profile names.
 
 1. If you have saved examples already, import your latest pigs.json first. Open a photo or video from the camera. Dragging pauses playback. The arrow keys step by 0.1 seconds when the frame has focus. If a browser cannot open an AVI recording, use a camera snapshot or convert the clip with FFmpeg using `ffmpeg -i recording.avi -an -pix_fmt yuv420p -c:v libx264 recording.mp4`.
 2. Select the pig and lighting. Draw tightly around a distinctive fur pattern. The page scales the whole view to the same 640 by 360 frame as replay. Use an uncropped camera view. Review the thumbnail and choose Add example. Examples can have different sizes. Include several poses. Replace a pig by removing its old samples in both lighting tabs, changing its name and adding new examples.
@@ -22,7 +22,7 @@ pigwatch replay day.mp4 --coats
 pigwatch replay night.mp4 --coats --infrared
 ```
 
-For a separate collection use `pigwatch replay day.mp4 --profiles another.json`. Missing examples for one lighting mode skip that profile. If pigs.json is absent, daylight replay uses the original kitchen.json templates. Move pigs.json aside to reproduce the original kitchen experiment. A profile name beside a green box shows which coat matched. Numbers refer to temporary tracks, so a name is a guess about appearance. Matching compares pixel errors averaged over each template. It does not train a neural network. Evaluate on separate recordings. Live monitoring still uses the background or doorway detector.
+For a separate collection use `pigwatch replay day.mp4 --profiles another.json`. Missing examples for one lighting mode skip that profile. If pigs.json is absent, daylight replay uses the templates listed in config.json. Coat matching is experimental and replay-only. Live monitoring uses pig-sized differences against a clean reference image. Both feed the same last-seen tracker.
 
 **House registration after rearranging the cage**
 
@@ -53,19 +53,23 @@ systemctl --user start pigwatch
 
 Capture fresh daytime and infrared backgrounds after each rearrangement for 24-hour use. Add the second filename to references in areas.json as described below. Old backgrounds contain the previous furniture positions. Box overlaps stay ambiguous. House outlines can differ from where a pig disappears. Adjust the tracking zones in areas.json if replay shows a systematic offset. Test the map on real entries before trusting the totals.
 
-**Daylight coat matching experiment**
+**Replay Loki’s short visit to H3**
 
-To reproduce the kitchen test, follow installation step 1 below through installing requirements. No camera, Home Assistant, or empty image is needed for this replay. From the pigwatch directory run
+With the private recording in place, run
 
 ```bash
-pigwatch replay /path/to/1797159038556_0.mp4 --coats
+pigwatch replay data/videos/sample01.mp4 --coats --inside 1 0 0
 ```
 
-Open data/videos/review.avi. Green boxes mark matching coat patches, not the whole pig. Numbers identify temporary tracks. Blue rectangles are marked house areas for the three houses on the left. If areas.json exists its rectangles override those in kitchen.json. Replay writes no live counts or notifications.
+Dolly starts hidden in H1. The initial count supplies no identity. Check that Poppy stays in the kitchen, Loki disappears at H3, reappears near the other side and finally disappears at H2. Replay uses an in-memory database and never contacts Home Assistant.
 
-The five tiny PNG samples come from frames 0, 100 and 140 of the supplied daylight clip. OpenCV finds the position with minimum squared color difference, locally within 22 pixels of the previous match or across the enclosure after a miss. The local and global settings in kitchen.json limit the root mean square pixel error. Close matches can merge. Some samples contain background details such as the transparent barrier. Camera movement, changes in posture, lighting and distance can all break a match.
+Open data/videos/review.avi. Blue boxes show house areas. Green boxes mark every detected patch, including tentative detections. Labels show a coat profile or “Pig” for background detections. The numbers are temporary tracking slots. The bottom of the frame shows occupancy and accumulated pig-seconds for each pad. Divide by 3600 for pig-hours.
 
-The calibration clip yielded three visible tracks on 931 of 1005 frames, two on 64, one on 8 and zero on the two initial frames. No entries or exits were reported. This measures track count on the same footage used for tuning. It cannot verify identity, doorway crossings or night performance. Try an independent clip with a visible approach, disappearance and return. The --coats option is experimental and replay-only. Live monitoring continues to use the original detector described below.
+When areas.json is absent, replay selects coat matching and locates all three houses in the first frame. It extends each detected box by six pixels to include coat centers just outside the house. If any house is unresolved, replay annotates detections without inferring entries. With areas.json installed, replay uses its areas and delay, and defaults to background detection unless you pass --coats.
+
+The bundled config.json uses a 0.5 second disappearance delay to capture short visits. A shorter delay increases the risk of false entries. An entry counts from confirmation, and an exit takes three detections to confirm. These timestamps approximate physical occupancy. The templates and settings were calibrated on the same recordings. Test other footage before trusting the totals.
+
+OpenCV compares squared color differences within 22 pixels of the previous match or across the enclosure after a miss. The local and global settings in config.json limit the root mean square pixel error. Nearby matches may merge. Coat names are estimates. Changes in pose, camera position, lighting or scale can cause missed detections or false matches.
 
 **Pigwatch on Ubuntu**
 
@@ -102,16 +106,14 @@ pigwatch snapshot
 
    In areas.json optional top-level settings include delay in seconds (2), contrast in gray levels (24), min_area and max_area in foreground pixels (125 and 2600), and cage as [left, top, width, height] in the resized 640 by 360 image (default [20, 72, 590, 176] based on the supplied screenshot). Tune on replay. A moved bowl, bedding or shadows can resemble a pig. Similar fur and flooring, overlapping animals and missed exits can cause drift. When too much of the scene changes or more than three candidates appear, detection pauses and previously inferred occupancy continues. Check status and refresh reference images after changing the layout.
 
-   For the original doorway mode instead, move areas.json aside and open web/calibrate.html. Mark the approach and threshold in order, close enough that a pig briefly covers both. Place the resulting doors.json in `data/config/`. Having areas.json present selects last-seen mode automatically.
-
-4. Record a short sample when a crossing is likely. Start with the rectangles clear. Replace the filename with the one printed by record. Initial counts are in house order. Replay uses a temporary database and never contacts Home Assistant.
+4. Record a short sample when a crossing is likely. Replace the filename with the one printed by record. Initial counts are in house order. Replay uses a temporary database and never contacts Home Assistant.
 
 ```bash
 pigwatch record 60
 pigwatch replay data/videos/clip-example.avi --inside 0 0 0
 ```
 
-Watch data/videos/review.avi and compare every entry and exit with the printed events. In doorway mode only, green means clear and orange means covered. An entry requires outside only, both, doorway only, then clear. Exits reverse the order. Brief approaches should have no effect. If a box never turns orange, move it onto the route or lower the optional contrast setting in that door's JSON object (default 18 gray levels). The optional coverage setting defaults to 0.25 of the box area. Repeat in daylight and infrared. Replay uses frame number divided by nominal FPS. Each replay overwrites data/videos/review.avi.
+Watch data/videos/review.avi and compare every entry and exit with the printed events. Check the track labels during occlusions. Repeat in daylight and infrared. Replay uses video timestamps with a nominal FPS fallback and includes the final frame’s duration. Each replay overwrites data/videos/review.avi.
 
 5. Start with fresh pads. Set any already occupied houses to their actual counts. The example puts one pig in house 2. Omit that command if all houses are empty. Run in the foreground with Ctrl+C to stop.
 
@@ -140,6 +142,6 @@ pigwatch reset 2
 pigwatch set 2 0
 ```
 
-SQLite stores occupancy, pig-seconds and event history in pads.sqlite3. Each interval adds the previous count times elapsed monotonic seconds. Live events use the server's UTC receipt time at crossing confirmation, without reading the camera clock. Normal runs store no video. Pending notifications retry every 15 seconds with a stable ID per house. Restart the service after editing settings or doors.
+SQLite stores occupancy, pig-seconds and event history in pads.sqlite3. Each interval adds the previous count times elapsed monotonic seconds. Live events use the server's UTC receipt time at crossing confirmation, without reading the camera clock. Normal runs store no video. Pending notifications retry every 15 seconds with a stable ID per house. Restart the service after editing settings or areas.json.
 
-Check counts at startup and after outages. The monitor reconnects automatically, skips downtime and resumes the last known counts. A crossing during downtime, an infrared switch, two animals moving together, a person cleaning, or a stationary pig at startup can leave counts wrong. In doorway mode, large lighting changes retrain the background after two seconds. Check history for start_or_gap, lighting, blocked, ambiguous and review events. Silent misses are possible. Correcting a count only affects future time. Verify pads manually while evaluating the detector.
+Check counts at startup and after outages. The monitor reconnects automatically, skips downtime and resumes the last known counts. A crossing during downtime, an infrared switch, two animals moving together, a person cleaning, or a stationary pig at startup can leave counts wrong. Check history for start_or_gap, reference_change and review events. Silent misses are possible. Correcting a count only affects future time. Verify pads manually while evaluating the detector.

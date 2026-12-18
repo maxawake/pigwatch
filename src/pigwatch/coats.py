@@ -66,13 +66,14 @@ class Coats:
             if rms <= (nearby if prev else distant):
                 a, b, pw, ph = box
                 point = (a+pw//2, b+ph//2)
-                found.append((rms / nearby, i, point, box))
+                found.append((prev is None, rms / nearby, i, point, box))
             else:
                 self.previous[i] = None
         boxes = []
         points = []
-        for _, i, point, box in sorted(found):
-            if any(dist(point, q) < 18 for q in points):
+        # A second patch on an already tracked coat can look like another pig.
+        for fresh, _, i, point, box in sorted(found):
+            if any(dist(point, q) < (26 if fresh else 18) for q in points):
                 self.previous[i] = None
                 continue
             self.previous[i] = point

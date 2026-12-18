@@ -1,0 +1,53 @@
+{
+  "coats": [
+    {
+      "file": "loki.png",
+      "local": 25,
+      "global": 22,
+      "name": "Loki",
+      "extra": [
+        "loki-000.png",
+        "loki-104.png",
+        "loki-123.png",
+        "loki-142.png",
+        "loki-154.png",
+        "loki-168.png",
+        "loki-181.png",
+        "loki-080.png",
+        "loki-115.png",
+        "loki-132.png",
+        "loki-150.png",
+        "loki-175.png",
+        "loki-040.png",
+        "loki-136.png",
+        "loki-111.png"
+      ]
+    },
+    {
+      "file": "dolly.png",
+      "local": 33,
+      "global": 18,
+      "extra": [
+        "dolly-side.png"
+      ],
+      "name": "Dolly"
+    },
+    {
+      "file": "poppy.png",
+      "local": 39,
+      "global": 26,
+      "extra": [
+        "poppy-side.png",
+        "poppy-000.png"
+      ],
+      "name": "Poppy"
+    }
+  ],
+  "cage": [
+    20,
+    75,
+    560,
+    170
+  ],
+  "delay": 0.5
+}

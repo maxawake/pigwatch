@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Pigwatch · Door calibration</title>
+<title>Pigwatch · Last seen</title>
 <style>
 body{background:#f6f5ee;color:#153a34;max-width:980px;margin:4vh auto;padding:0 20px;font:17px/1.5 system-ui}
 canvas{display:block;width:100%;background:#213730;touch-action:none;cursor:crosshair;margin:16px 0;border-radius:6px}
@@ -9,14 +9,14 @@ button{background:#fff;cursor:pointer;padding:7px 16px}
 #save{background:#16574c;color:white;float:right}
 strong{color:#196759}output{display:block;margin:10px 0}
 </style>
-<h1>Mark the three house entrances</h1>
-<p>Choose a frame with clear entrances. For each doorway drag a small <strong>outside</strong> box on the approach, then a <strong>door</strong> box at the threshold. Leave a small gap. A passing pig should briefly cover both. Keep each box off nearby paths.</p>
+<h1>Mark the three house areas</h1>
+<p>Open an empty enclosure photo. Drag one box per house around the last visible positions before a pig goes inside. Leave shared paths, tunnels and the sofa out. Overlaps count as unknown.</p>
 <input type="file" id="photo" accept="image/*">
 <label>House <select id="house"><option>1</option><option>2</option><option>3</option></select></label>
 <canvas id="view" width="640" height="360"></canvas>
-<button id="save" disabled>Save doors.json</button>
+<button id="save" disabled>Save areas.json</button>
 <button id="undo">Undo last box</button>
-<output id="info">Select data/images/camera.jpg to begin. Your image stays on this device.</output>
+<output id="info">Select data/images/empty.jpg to begin. Your image stays on this device.</output>
 <script>
 const el=id=>document.getElementById(id)
 const view=el("view"), ctx=view.getContext("2d"), img=new Image(), house=el("house")
@@ -28,11 +28,11 @@ function draw(extra){
   ctx.strokeStyle=ctx.fillStyle=i%2?"#ffd35b":"#42ffca"
   ctx.strokeRect(x+.5,y+.5,w,d)
   ctx.font="bold 10px sans-serif"
-  ctx.fillText(h+(i%2?"D":"O"),x,y-2)
+  ctx.fillText("H"+h,x,y-2)
  })
- house.disabled=!!(boxes.length%2)
+ house.disabled=false
  el("save").disabled=house.disabled||new Set(boxes.map(b=>b[0])).size<3
- el("info").textContent=Math.floor(boxes.length/2)+" doors marked. Drag the "+(house.disabled?"door":"outside")+" box for house "+house.value+"."
+ el("info").textContent=boxes.length+" areas marked. Drag a box for house "+house.value+". Keep empty.jpg in data/images/."
 }
 img.onload=()=>{boxes=[];draw()}
 el("photo").onchange=e=>img.src=URL.createObjectURL(e.target.files[0])
@@ -52,17 +52,16 @@ view.onpointerup=e=>{
  const b=rect(e)
  if(b[3]&&b[4])boxes.push(b)
  start=null
- if(!(boxes.length%2))house.value=[1,2,3].find(h=>!boxes.some(b=>b[0]===h))||house.value
+ house.value=[1,2,3].find(h=>!boxes.some(b=>b[0]===h))||house.value
  draw()
 }
 el("undo").onclick=()=>{if(boxes.length){house.value=boxes.pop()[0];draw()}}
 el("save").onclick=()=>{
- const doors=[]
- for(let i=0;i<boxes.length;i+=2)doors.push({house:boxes[i][0],boxes:[boxes[i].slice(1),boxes[i+1].slice(1)]})
+ const config={references:["empty.jpg"],areas:boxes.map(b=>({house:b[0],box:b.slice(1)}))}
  const link=document.createElement("a")
- link.href=URL.createObjectURL(new Blob([JSON.stringify(doors,null,2)],{type:"application/json"}))
- link.download="doors.json"
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(config,null,2)],{type:"application/json"}))
+ link.download="areas.json"
  link.click()
- el("info").textContent="Place the download in data/config/"+link.download+"."
+ el("info").textContent="Place the download in data/config/"+link.download+". Keep empty.jpg in data/images/."
 }
 </script>

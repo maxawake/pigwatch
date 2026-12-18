@@ -11,9 +11,9 @@ from urllib.request import Request, urlopen
 import cv2
 
 from pigwatch.coats import load_profiles
+from pigwatch.houses import detect, library
 from pigwatch.lastseen import LastSeen
 from pigwatch.paths import CONFIG, IMAGES, ROOT, VIDEOS
-from pigwatch.vision import Vision
 
 LIMIT = float(os.getenv("MAX_HOURS", "24"))
 DB = ROOT / "pads.sqlite3"
@@ -92,10 +92,6 @@ def counts_now(db):
     return [n for (n,) in db.execute("SELECT n FROM pads ORDER BY h")]
 
 
-def detector(specs, counts):
-    return LastSeen(specs, counts) if isinstance(specs, dict) else Vision(specs)
-
-
 def monitor(specs):
     import fcntl
 
@@ -115,15 +111,15 @@ def monitor(specs):
                 break
             now, t = time.monotonic(), time.time()
             if previous is None or now - previous > 2:
-                vision = detector(specs, counts_now(db))
+                vision = LastSeen(specs, counts_now(db))
                 update(db, t, 0, [(0, "start_or_gap")])
                 last = now
             previous = now
             _, events = vision.process(frame, now)
             if events or now - last >= 1:
-                rows = vision.rows(now, t) if isinstance(vision, LastSeen) else None
+                rows = vision.rows(now, t)
                 update(db, t, now - last, events, sightings=rows)
-                if rows is not None and counts_now(db) != vision.tracker.counts():
+                if counts_now(db) != vision.tracker.counts():
                     vision.restart(counts_now(db))
                 last = now
         cap.release()
@@ -139,30 +135,56 @@ def replay(specs, filename, counts):
     output = cv2.VideoWriter(str(VIDEOS / "review.avi"), cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 360))
     if not output.isOpened():
         raise SystemExit("Cannot write review.avi")
-    vision = detector(specs, counts)
+    vision = None
     db = connect(":memory:")
     update(db, 0, 0, [(i, f"set={n}") for i, n in enumerate(counts, 1)])
-    k = 0
+    duration = cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps
+    start = previous = None
     histogram = [0] * 4
     while True:
         ok, frame = cap.read()
         if not ok:
             break
-        t = k / fps
+        if vision is None:
+            if "areas" not in specs:
+                view = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
+                boxes = detect(view, library())
+                if len(boxes) != 3:
+                    print("House layout unresolved. Showing pigs without inferring entries.")
+                    boxes = {}
+                # Coat centers can still be just outside a house when the pig disappears.
+                areas = [dict(house=h, box=[x - 6, y - 6, w + 12, d + 12]) for h, (x, y, w, d) in boxes.items()]
+                specs = dict(specs, areas=areas)
+            vision = LastSeen(specs, counts)
+        stamp = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+        if start is None:
+            start = stamp
+            previous = t = 0
+        else:
+            t = stamp - start if stamp - start > previous else previous + 1 / fps
         preview, actions = vision.process(frame, t)
-        if isinstance(vision, LastSeen):
-            histogram[sum(p.state == "visible" for p in vision.tracker.tracks)] += 1
-        rows = vision.rows(t, t) if isinstance(vision, LastSeen) else None
-        update(db, t, 1 / fps if k else 0, actions, sightings=rows)
-        status = "   ".join(f"H{h}  {n}" for h, n in db.execute("SELECT h,n FROM pads ORDER BY h"))
-        cv2.putText(preview, f"{t:.2f}s   {status}", (12, 309), 0, 0.65, (50, 255, 255), 2)
+        histogram[sum(p.state == "visible" for p in vision.tracker.tracks)] += 1
+        rows = vision.rows(t, t)
+        update(db, t, t - previous, actions, sightings=rows)
+        pads = db.execute("SELECT h,n,seconds FROM pads ORDER BY h")
+        status = "    ".join(f"H{h}  {n}  ({seconds:.1f}s)" for h, n, seconds in pads)
+        cv2.rectangle(preview, (0, 283), (639, 316), (28, 27, 24), -1)
+        cv2.putText(preview, f"{t:.2f}s   {status}", (12, 306), 0, 0.54, (50, 255, 255), 2)
         output.write(preview)
-        k += 1
+        previous = t
+    if previous is not None:
+        # Trust container duration only if decoding reached the expected end.
+        tail = duration - previous
+        if not 0 < tail <= 2 / fps:
+            tail = 1 / fps
+        update(db, previous + tail, tail)
     output.release()
     cap.release()
-    if isinstance(vision, LastSeen):
-        print("Frames with 0, 1, 2, 3 visible tracks", histogram)
+    print("Frames with 0, 1, 2, 3 visible tracks", histogram)
     show(db, True)
+    totals = db.execute("SELECT n,seconds FROM pads ORDER BY h").fetchall()
+    db.close()
+    return totals
 
 
 def show(db, replaying=False):
@@ -174,7 +196,8 @@ def show(db, replaying=False):
         age = "" if replaying else f" (tracker updated {time.time() - updated:.0f}s ago)"
         print(f"Track {i} {state} | {area} | {x},{y} at {when}{age}")
     for h, n, seconds, alert in db.execute("SELECT * FROM pads ORDER BY h"):
-        print(f"House {h}   {n} inside   {seconds / 3600:.4f} / {LIMIT:g} pig-hours   {alert}")
+        detail = f"   {seconds:.3f} pig-seconds" if replaying else ""
+        print(f"House {h}   {n} inside   {seconds / 3600:.4f} / {LIMIT:g} pig-hours   {alert}{detail}")
 
 
 def main():
@@ -216,21 +239,27 @@ def main():
     elif cmd == "test-ha":
         notify(0, 0)
     elif cmd in ("run", "replay"):
-        config = (CONFIG / "areas.json") if (CONFIG / "areas.json").exists() else (CONFIG / "doors.json")
-        specs = json.loads(config.read_text()) if config.exists() or not args.coats else {}
+        config = CONFIG / "areas.json"
+        specs = json.loads(config.read_text()) if config.exists() else {}
+        if cmd == "replay" and not specs:
+            print("No areas.json found. Using coat matching and detecting houses in the first frame.")
+            args.coats = True
         if args.coats:
             if cmd == "run":
                 parser.error("Coat samples are currently for replay only")
-            sample = json.loads((CONFIG / "kitchen.json").read_text())
+            sample = json.loads((CONFIG / "config.json").read_text())
             profiles = args.profiles or (CONFIG / "pigs.json")
             if profiles.exists() or args.profiles or args.infrared:
                 if not profiles.exists():
                     parser.error(f"Export {profiles} from teach_pigs.html first")
                 sample = load_profiles(sample, profiles, args.infrared)
-            if (CONFIG / "areas.json").exists():
+            if specs:
                 sample["areas"] = specs["areas"]
+                sample["delay"] = specs.get("delay", 2)
             specs = sample
         if cmd == "run":
+            if not specs.get("references") or not specs.get("areas"):
+                parser.error("Live tracking requires data/config/areas.json with house areas and empty references")
             monitor(specs)
         else:
             replay(specs, args.args[0], args.inside)
