@@ -23,16 +23,24 @@ For older JSON collections, use `pigwatch replay day.mp4 --profiles data/config/
 
 Install FFmpeg with libx264 on the machine running `record` or `replay` (on Ubuntu, `sudo apt install ffmpeg`). Both commands write silent H.264 MP4 files at 640 × 360 in `data/videos/`. Existing AVI inputs can still be replayed. Each successful replay replaces `review.mp4`.
 
-**Home Assistant dashboard**
+**Home Assistant integration**
 
-Pigwatch uses native Home Assistant tiles and buttons. SQLite remains the source of the counters. The dashboard is optional and needs no custom frontend resource or inbound connection to Pigwatch.
+The Ubuntu monitor and FastAPI server run as separate processes in the same checkout. They share `pads.sqlite3`. Home Assistant polls the server every five seconds. The Raspberry Pi needs only the custom integration.
 
-1. Merge [helpers.yaml](home-assistant/helpers.yaml) into Home Assistant’s `configuration.yaml`. If you already have an `input_button:` section, copy just the three entries under it. Reload input buttons or restart Home Assistant. Alternatively, create three [button helpers](https://www.home-assistant.io/integrations/input_button/) using the exact entity IDs `input_button.pigwatch_reset_h1`, `input_button.pigwatch_reset_h2` and `input_button.pigwatch_reset_h3`.
-2. Add `HA_DASHBOARD=1` to Pigwatch’s private `settings.env` alongside HA_URL and HA_TOKEN. The token must have permission to [publish states](https://contributors.home-assistant.io/core/internals/rest-api/#post-apistatesentity_id) and read the buttons. Keep credentials off the dashboard. Restart `pigwatch run` or its user service.
-3. Check Developer Tools → States for `sensor.pigwatch_h1`, `sensor.pigwatch_h2` and `sensor.pigwatch_h3`. In your dashboard editor, add a Manual card and paste [card.yaml](home-assistant/card.yaml). Its [tile cards](https://www.home-assistant.io/dashboards/tile/) show pig-hours, occupancy, pad status and update age.
-4. After changing a pad, confirm **Reset H1**, **Reset H2** or **Reset H3**. The next sync clears only that pad’s usage, rearms its alert, and requests dismissal of the old notification. Occupancy stays unchanged. Check that the selected total returns to zero or starts increasing again if occupied.
+1. Run `uv sync --locked` on Ubuntu. Generate a private key with `python -c 'import secrets; print(secrets.token_urlsafe(32))'`. Put it in `settings.env` as `API_KEY`. Set `API_HOST` to the Ubuntu machine’s LAN IP and `API_PORT=8765`. The default `127.0.0.1` accepts connections only from Ubuntu itself. Leave `RTSP_URL` and `MAX_HOURS` in place.
+2. Run `pigwatch run` and `pigwatch serve` in separate activated shells, or use the two user services below. Restrict port 8765 to Home Assistant on your trusted LAN. HTTP sends the bearer key in clear text. For encrypted transport use a reverse proxy with a trusted TLS certificate and select HTTPS in Home Assistant. Keep the API off the public internet.
+3. Copy [custom_components/pigwatch](custom_components/pigwatch) to `/config/custom_components/pigwatch` on Home Assistant OS and restart Home Assistant. Once this code is published, HACS users can add `https://github.com/maxawake/pigwatch` as a custom repository of type Integration, install Pigwatch and restart.
+4. Open **Settings → Devices & services → Add integration → Pigwatch**. Enter the Ubuntu host without a scheme or path, the port and the Pigwatch key. Use **Reconfigure** to update the address or key. The database holds a stable identifier for the monitor.
+5. Paste [card.yaml](home-assistant/card.yaml) into a Manual dashboard card. Optionally paste [automation.yaml](home-assistant/automation.yaml) into a new automation’s YAML editor for persistent pad reminders. Adjust entity IDs if you renamed devices or entities.
+6. Verify that the camera is connected and compare the totals with `pigwatch status`. After changing a pad, confirm **Reset H1**, **Reset H2** or **Reset H3**. The reset clears only that house’s hours and due flag. Occupancy and event history survive.
 
-The monitor syncs about every ten seconds. The first successful poll establishes each button’s baseline and ignores older presses. Subsequent timestamps are saved in SQLite so a restart cannot repeat a reset. Wait for the initial sync before pressing a button. A press during an outage can be processed after reconnection. Hours reset when the request is processed. If Pigwatch stops, the last published values can remain visible until it reconnects. Check the update age. A disconnected camera shows “Camera offline” while the dashboard worker is running. Replays never publish states or consume reset requests.
+Each house has a usage sensor in pig-hours, an occupant count, occupied and pad-due binary sensors, and a reset button. The device also reports camera connectivity, visible pig count and processing FPS. After 15 seconds without fresh sightings the camera reports offline and live counts become unavailable. Totals and resets still work. If the API goes down, the integration marks its entities unavailable.
+
+The API exposes `GET /api/v1/status` and `POST /api/v1/houses/{house}/reset` for houses 1–3. Both require `Authorization: Bearer <API_KEY>`. Use `/docs` on the server for interactive testing. The reset endpoint changes live data.
+
+**Migrating from the helper dashboard** — Stop the old monitor before upgrading. Keep the existing database. Remove `HA_URL`, `HA_TOKEN` and `HA_DASHBOARD` from your private settings, revoke the old dedicated Home Assistant token and remove the three obsolete input buttons. Replace the old card and add the automation if you want reminders.
+
+**Integration test** — With the project environment synced, create a separate environment for Home Assistant Core. From the repository root run its Python interpreter with `home-assistant/check_integration.py`. The test uses a temporary database and a loopback server and requires no camera or Home Assistant credentials.
 
 **Search region and timing**
 
@@ -91,7 +99,7 @@ Entry and exit times are estimates. A shorter disappearance delay increases fals
 
 **Pigwatch on Ubuntu**
 
-Use a fixed camera and the same view for setup and monitoring. The three IDs refer to the three houses on the left. Choose a consistent numbering and ignore the sofa and tunnels. Each pad starts at zero and triggers a Home Assistant persistent notification at 24 cumulative pig-hours. Two pigs sharing a house for one hour add two pig-hours. Coat matches are estimates. Hidden occupancy is inferred from the last sighting.
+Use a fixed camera and the same view for setup and monitoring. The three IDs refer to the three houses on the left. Choose a consistent numbering and ignore the sofa and tunnels. Each pad starts at zero and becomes due at 24 cumulative pig-hours by default. Two pigs sharing a house for one hour add two pig-hours. Coat matches are estimates. Hidden occupancy is inferred from the last sighting.
 
 1. Unzip into your home directory so the project is in ~/pigwatch. Use uv and Python 3.14 or later. Run the following in Bash.
 
@@ -104,18 +112,15 @@ test -e settings.env || install -m 600 settings.example settings.env
 nano settings.env
 ```
 
-2. Enter the actual camera RTSP URL and your Home Assistant base URL and long-lived access token from your HA profile. The stream path is an example. Percent-encode special characters in camera credentials. Use HTTPS where available. Keep settings.env and camera output private. Pigwatch reads settings.env from the project root automatically. Exported environment variables take precedence.
+2. Enter the actual camera RTSP URL and, if using Home Assistant, the API settings above. The stream path is an example. Percent-encode special characters in camera credentials. Use HTTPS where available. Keep settings.env and camera output private. Pigwatch reads settings.env from the project root automatically. Exported environment variables take precedence.
 
 ```bash
 cd ~/pigwatch
 source .venv/bin/activate
-pigwatch test-ha
 pigwatch snapshot
 ```
 
-3. Check Home Assistant's notifications panel for the test. This integration uses the REST action persistent_notification.create. It does not configure phone push.
-
-   Check the camera view and make sure the physical houses are recognizable. A candidate becomes visible after three consecutive detections. A disappearance outside a unique house stays unknown. A hidden pig’s return takes three detections to confirm. Status shows the latest positions and timestamps during a run. Counts persist across restarts. Positions are relearned.
+3. Check the camera view and make sure the physical houses are recognizable. A candidate becomes visible after three consecutive detections. A disappearance outside a unique house stays unknown. A hidden pig’s return takes three detections to confirm. Status shows the latest positions and timestamps during a run. Counts persist across restarts. Positions are relearned.
 
 4. Record a short sample when a crossing is likely. Replace the filename with the one printed by record. Initial counts are in house order. Replay uses a temporary database and never contacts Home Assistant.
 
@@ -133,18 +138,18 @@ pigwatch set 2 1
 pigwatch run
 ```
 
-6. Optionally install the user service after stopping the foreground process. To start at boot without logging in, enable lingering for your account.
+6. Optionally install the user services after stopping the foreground processes. Adjust %h/pigwatch in both units if your checkout lives elsewhere. Omit pigwatch-api if you only need monitoring. To start at boot without logging in, enable lingering for your account.
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp pigwatch.service ~/.config/systemd/user/
+cp pigwatch.service pigwatch-api.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now pigwatch
+systemctl --user enable --now pigwatch pigwatch-api
 loginctl enable-linger "$USER"
 journalctl --user -u pigwatch -f
 ```
 
-7. From another shell in the project directory with settings loaded, inspect status and UTC history. After changing pad 2, reset just its usage. Dismiss its HA notification manually. Use set to correct current occupancy independently. These commands work while the service runs.
+7. From another shell in the project directory with settings loaded, inspect status and UTC history. After changing pad 2, reset just its usage. Use set to correct current occupancy independently. These commands work while the service runs.
 
 ```bash
 pigwatch status
@@ -153,6 +158,6 @@ pigwatch reset 2
 pigwatch set 2 0
 ```
 
-SQLite stores occupancy, pig-seconds and event history in pads.sqlite3. Each interval adds the previous count times elapsed monotonic seconds. Live events use the server's UTC receipt time at crossing confirmation, without reading the camera clock. Normal runs store no video. Pending notifications retry every 15 seconds with a stable ID per house. Restart the service after editing settings or areas.json.
+SQLite stores occupancy, pig-seconds and event history in pads.sqlite3. Each interval adds the previous count times elapsed monotonic seconds. Live events use the server's UTC receipt time at crossing confirmation, without reading the camera clock. Normal runs store no video. Restart both services after editing settings. Restart the monitor after editing areas.json.
 
 Check counts at startup and after outages. The monitor reconnects automatically, skips downtime and resumes the last known counts. A crossing during downtime, an infrared switch, two animals moving together, a person cleaning, or a stationary pig at startup can leave counts wrong. Check history for start_or_gap, reference_change and review events. Silent misses are possible. Correcting a count only affects future time. Verify pads manually while evaluating the detector.

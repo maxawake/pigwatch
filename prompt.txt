@@ -20,7 +20,7 @@ HARDWARE AND SOFTWARE
 - Approximately 15–20 FPS
 - Automatic switching between daylight and infrared night vision
 - Python, OpenCV, NumPy and SQLite
-- Home Assistant REST API for notifications
+- FastAPI server and native Home Assistant custom integration
 - systemd service for continuous operation
 - Credentials stored locally in settings.env
 
@@ -46,7 +46,7 @@ CURRENT IMPLEMENTATION
 
 pigwatch.py
 
-Main application handling RTSP acquisition, reconnection, timestamps, SQLite persistence, occupancy accounting, Home Assistant notifications, video recording, offline replay and CLI commands.
+Main application handling RTSP acquisition, reconnection, timestamps, SQLite persistence, occupancy accounting, video recording, offline replay and CLI commands.
 
 lastseen.py
 
@@ -146,7 +146,7 @@ DATABASE
 
 SQLite database named pads.sqlite3.
 
-The pads table contains three rows with the current occupancy, accumulated pig-seconds and notification status of each house.
+The pads table contains three rows with the current occupancy, accumulated pig-seconds and pad status of each house.
 
 The sightings table contains the latest tracking state, location and timestamp for each tracking slot. Existing rows are overwritten.
 
@@ -166,15 +166,9 @@ Automatic event retention and cleanup have been discussed but have not yet been 
 
 HOME ASSISTANT
 
-Currently uses the Home Assistant REST API and persistent_notification.create.
+Pigwatch serves status and pad resets over an authenticated FastAPI API. The custom integration in custom_components/pigwatch polls it every five seconds. Configure the Ubuntu host, port and API key in Home Assistant.
 
-Notifications have stable IDs per house and are retried every 15 seconds if delivery fails.
-
-The notification should only trigger once per pad replacement cycle.
-
-Manual occupancy correction and pad resets are currently available through the CLI.
-
-HA_DASHBOARD=1 enables REST state publication and per-house reset buttons. The native dashboard and helper YAML are in home-assistant/.
+The dashboard card and optional persistent notification automation are in home-assistant/. Each house has its own usage, occupancy, occupant count, pad due flag and reset button. Manual occupancy correction remains available through the CLI.
 
 TESTING AND EXISTING FOOTAGE
 
@@ -217,7 +211,7 @@ python pigwatch.py status
 python pigwatch.py history
 python pigwatch.py reset 2
 python pigwatch.py set 2 1
-python pigwatch.py test-ha
+pigwatch serve
 
 Offline replay:
 

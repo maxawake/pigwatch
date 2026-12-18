@@ -12,15 +12,28 @@ import pigwatch.pigwatch as app
 
 
 class Test(unittest.TestCase):
-    @patch.dict(os.environ, {"HA_URL": "http://override"}, clear=True)
+    @patch.dict(os.environ, {"API_HOST": "override"}, clear=True)
     def test_settings(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "settings.env"
-            path.write_text("RTSP_URL='rtsp://camera/stream?a=b'\nHA_URL=http://default\nMAX_HOURS=2.5 # test\n")
+            path.write_text("RTSP_URL='rtsp://camera/stream?a=b'\nAPI_HOST=default\nMAX_HOURS=2.5 # test\n")
             app.load_settings(path)
         self.assertEqual(os.environ["RTSP_URL"], "rtsp://camera/stream?a=b")
-        self.assertEqual(os.environ["HA_URL"], "http://override")
+        self.assertEqual(os.environ["API_HOST"], "override")
         self.assertEqual(app.max_hours(), 2.5)
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch("uvicorn.run")
+    @patch("pigwatch.api.create_app")
+    def test_api_settings(self, create, run):
+        with tempfile.TemporaryDirectory() as folder, patch.object(app, "ROOT", Path(folder)):
+            runner = CliRunner()
+            self.assertEqual(runner.invoke(app.main, ["serve"]).exit_code, 2)
+            Path(folder, "settings.env").write_text("API_KEY=test-key\nAPI_HOST=192.0.2.1\nAPI_PORT=8766\n")
+            result = runner.invoke(app.main, ["serve"])
+            self.assertEqual(result.exit_code, 0, result.output)
+            create.assert_called_once_with("test-key")
+            run.assert_called_once_with(create.return_value, host="192.0.2.1", port=8766, access_log=False)
 
     @patch.dict(os.environ, {}, clear=True)
     def test_missing_camera_settings(self):
@@ -72,19 +85,12 @@ class Test(unittest.TestCase):
         self.assertAlmostEqual(totals[0][1], 0.30)
         self.assertAlmostEqual(totals[1][1], 0.19)
 
-    @patch("pigwatch.pigwatch.notify")
-    def test_accounting(self, send):
+    def test_accounting(self):
         db = app.connect(":memory:")
         self.addCleanup(db.close)
         app.update(db, 0, 0, [(1, "enter"), (1, "enter"), (2, "enter"), (3, "enter")])
         app.update(db, 43200, 43200)
-        send.side_effect = TimeoutError()
-        app.deliver(db)
-        send.side_effect = None
-        app.deliver(db)
-        app.deliver(db)
-        self.assertEqual(send.call_count, 2)
-        send.assert_called_with(1, 24)
+        self.assertEqual(db.execute("SELECT alert FROM pads ORDER BY h").fetchall(), [("due",), ("armed",), ("armed",)])
         app.update(db, 43201, 0, [(1, "reset")])
         self.assertEqual(
             db.execute("SELECT n,seconds,alert FROM pads ORDER BY h").fetchall(),

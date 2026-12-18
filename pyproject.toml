@@ -8,10 +8,12 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "fastapi>=0.168.3",
     "numpy>=2.5.5",
     "opencv-python-headless>=5.1.0.95",
     "rich>=15.0.0",
     "rich-click>=1.9.9",
+    "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
@@ -20,3 +22,8 @@ pigwatch = "pigwatch:main"
 [build-system]
 requires = ["uv_build>=0.13.17,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+]

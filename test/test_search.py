@@ -81,7 +81,7 @@ class Searches(unittest.TestCase):
             self.assertEqual(vision.tracker.counts(), [1, 0, 0])
             self.assertEqual(detect.call_count, 3)
 
-    @patch.dict(os.environ, {"RTSP_URL": "camera", "HA_URL": "base", "HA_TOKEN": "test"})
+    @patch.dict(os.environ, {"RTSP_URL": "camera"}, clear=True)
     @patch.object(app, "load_settings")
     @patch.object(app, "monitor")
     def test_live_without_reference(self, monitor, settings):

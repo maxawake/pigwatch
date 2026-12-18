@@ -1,0 +1,46 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Pigwatch",
+        "description": "Enter the Ubuntu host name or IP without a scheme or path. Enable HTTPS only for a TLS endpoint.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "ssl": "Use HTTPS",
+          "api_key": "Pigwatch API key"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Connect to Pigwatch",
+        "description": "Enter the Ubuntu host name or IP without a scheme or path. Enable HTTPS only for a TLS endpoint.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "ssl": "Use HTTPS",
+          "api_key": "Pigwatch API key"
+        }
+      },
+      "reconfigure": {
+        "title": "Connect to Pigwatch",
+        "description": "Enter the Ubuntu host name or IP without a scheme or path. Enable HTTPS only for a TLS endpoint.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "ssl": "Use HTTPS",
+          "api_key": "Pigwatch API key"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to the Pigwatch API.",
+      "invalid_auth": "Invalid API key."
+    },
+    "abort": {
+      "already_configured": "This monitor is already configured.",
+      "unique_id_mismatch": "This is a different Pigwatch monitor.",
+      "reauth_successful": "Authentication updated.",
+      "reconfigure_successful": "Configuration updated."
+    }
+  }
+}

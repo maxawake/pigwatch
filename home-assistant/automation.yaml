@@ -1,0 +1,36 @@
+alias: Pigwatch pad reminders
+mode: queued
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.pigwatch_h1_pad_due
+      - binary_sensor.pigwatch_h2_pad_due
+      - binary_sensor.pigwatch_h3_pad_due
+    to:
+      - "on"
+      - "off"
+  - trigger: homeassistant
+    event: start
+actions:
+  - repeat:
+      for_each:
+        - h1
+        - h2
+        - h3
+      sequence:
+        - variables:
+            due: "binary_sensor.pigwatch_{{ repeat.item }}_pad_due"
+            reminder: "pigwatch_{{ repeat.item }}_pad"
+        - choose:
+            - conditions: "{{ is_state(due, 'on') }}"
+              sequence:
+                - action: persistent_notification.create
+                  data:
+                    notification_id: "{{ reminder }}"
+                    title: "Pigwatch · {{ repeat.item | upper }}"
+                    message: "Change the pad in {{ repeat.item | upper }}, then reset its usage in Pigwatch."
+            - conditions: "{{ is_state(due, 'off') }}"
+              sequence:
+                - action: persistent_notification.dismiss
+                  data:
+                    notification_id: "{{ reminder }}"

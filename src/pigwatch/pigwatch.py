@@ -1,7 +1,6 @@
 import json
 import os
 import shlex
-import sqlite3
 import time
 from contextlib import closing
 from datetime import datetime, timezone
@@ -12,13 +11,11 @@ import cv2
 import rich_click as click
 
 from pigwatch.coats import load_profiles
-from pigwatch.homeassistant import button_time, notify, publish, request
 from pigwatch.lastseen import LastSeen
 from pigwatch.log import configure_logging, logger
 from pigwatch.paths import CONFIG, IMAGES, ROOT, VIDEOS
+from pigwatch.store import connect, max_hours, update
 from pigwatch.video import encode_mp4
-
-DB = ROOT / "pads.sqlite3"
 
 
 def load_settings(path):
@@ -27,7 +24,7 @@ def load_settings(path):
     for number, line in enumerate(path.read_text().splitlines(), 1):
         key, sep, value = line.partition("=")
         key = key.strip().removeprefix("export ").strip()
-        if not sep or key not in {"RTSP_URL", "HA_URL", "HA_TOKEN", "MAX_HOURS", "HA_DASHBOARD"} or key in os.environ:
+        if not sep or key not in {"RTSP_URL", "API_HOST", "API_PORT", "API_KEY", "MAX_HOURS"} or key in os.environ:
             continue
         try:
             fields = shlex.split(value, comments=True)
@@ -37,105 +34,6 @@ def load_settings(path):
             raise click.ClickException(f"Quote the value of {key} in {path} line {number}")
         if fields:
             os.environ[key] = fields[0]
-
-
-def max_hours():
-    try:
-        return float(os.getenv("MAX_HOURS", "24"))
-    except ValueError:
-        raise click.ClickException("MAX_HOURS must be a number") from None
-
-
-def connect(path=DB):
-    db = sqlite3.connect(path, timeout=10)
-    with db:
-        db.execute("CREATE TABLE IF NOT EXISTS pads(h INTEGER PRIMARY KEY, n INTEGER, seconds REAL, alert TEXT)")
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS events(t REAL, house INTEGER, action TEXT, occupants INTEGER, hours REAL)"
-        )
-        db.execute("CREATE TABLE IF NOT EXISTS ha_buttons(h INTEGER PRIMARY KEY, pressed REAL)")
-        db.execute("CREATE TABLE IF NOT EXISTS sightings(id INTEGER PRIMARY KEY,state,house,x,y,seen,updated)")
-        db.executemany("INSERT OR IGNORE INTO pads VALUES(?,0,0,'armed')", [(1,), (2,), (3,)])
-    return db
-
-
-def update(db, t, elapsed, actions=(), limit=None, sightings=None):
-    if limit is None:
-        limit = max_hours()
-    with db:
-        if sightings is not None:
-            db.executemany("INSERT OR REPLACE INTO sightings VALUES(?,?,?,?,?,?,?)", sightings)
-        db.execute("UPDATE pads SET seconds=seconds+n*?", (elapsed,))
-        for h, action in actions:
-            n, seconds = db.execute("SELECT n,seconds FROM pads WHERE h=?", (h,)).fetchone() or (0, 0)
-            if action in ("enter", "exit"):
-                total = db.execute("SELECT sum(n) FROM pads").fetchone()[0]
-                if (action == "enter" and total >= 3) or (action == "exit" and not n):
-                    action = "review_" + action
-                else:
-                    n += 1 if action == "enter" else -1
-            elif action == "reset":
-                db.execute("UPDATE pads SET seconds=0,alert='armed' WHERE h=?", (h,))
-            elif action.startswith("set="):
-                n = int(action[4:])
-            db.execute("UPDATE pads SET n=? WHERE h=?", (n, h))
-            db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (t, h, action, n, seconds / 3600))
-            logger.info("%.3f %s %s %s", t, h, action, n)
-        db.execute("UPDATE pads SET alert='pending' WHERE seconds>=? AND alert='armed'", (limit * 3600,))
-
-
-def apply_press(db, house, pressed):
-    if pressed is None:
-        return False
-    with db:
-        # First contact establishes a baseline, so installing the card cannot replay an old press.
-        db.execute("INSERT OR IGNORE INTO ha_buttons VALUES (?,?)", (house, pressed))
-        changed = db.execute("UPDATE ha_buttons SET pressed=? WHERE h=? AND pressed<?", (pressed, house, pressed))
-        if not changed.rowcount:
-            return False
-        last = db.execute("SELECT max(t) FROM events WHERE house=? AND action='reset'", (house,)).fetchone()[0]
-        if last is not None and pressed <= last:
-            return False
-        update(db, time.time(), 0, [(house, "reset")])
-    return True
-
-
-def sync_dashboard(db):
-    for house in (1, 2, 3):
-        try:
-            if apply_press(db, house, button_time(house)):
-                request("services/persistent_notification/dismiss", {"notification_id": f"pigwatch_{house}"})
-        except (OSError, ValueError, KeyError, sqlite3.Error) as error:
-            logger.error("HA reset sync for H%s failed (%s)", house, error)
-        try:
-            publish(db, house, max_hours())
-        except (OSError, ValueError, sqlite3.Error) as error:
-            logger.error("HA sensor sync for H%s failed (%s)", house, error)
-
-
-def dashboard_worker():
-    with closing(connect()) as db:
-        while True:
-            sync_dashboard(db)
-            time.sleep(10)
-
-
-def deliver(db):
-    for h, seconds in db.execute("SELECT h,seconds FROM pads WHERE alert='pending'").fetchall():
-        try:
-            notify(h, seconds / 3600)
-        except Exception as error:
-            logger.error("HA delivery failed for H%s (%s)", h, type(error).__name__)
-        else:
-            with db:
-                db.execute("UPDATE pads SET alert='sent' WHERE h=? AND alert='pending'", (h,))
-
-
-def worker():
-    db = connect()
-    while True:
-        deliver(db)
-        time.sleep(15)
 
 
 def camera():
@@ -199,21 +97,24 @@ def monitor(specs):
     db = connect()
     with db:
         db.execute("DELETE FROM sightings")
-    Thread(target=worker, daemon=True).start()
-    if os.getenv("HA_DASHBOARD") == "1":
-        Thread(target=dashboard_worker, daemon=True).start()
     while True:
         last = previous = None
         for now, t, frame in live_frames(camera(), specs.get("live_fps", 10)):
             if previous is None or now - previous > 2:
                 vision = LastSeen(specs, counts_now(db))
                 update(db, t, 0, [(0, "start_or_gap")])
-                last = now
+                last = window = now
+                frames = 0
+                fps = 0.0
             previous = now
+            frames += 1
+            if now - window >= 5:
+                fps = frames / (now - window)
+                window, frames = now, 0
             _, events = vision.process(frame, now, annotate=False)
             if events or now - last >= 1:
                 rows = vision.rows(now, t)
-                update(db, t, now - last, events, sightings=rows)
+                update(db, t, now - last, events, sightings=rows, fps=fps)
                 if counts_now(db) != vision.tracker.counts():
                     vision.restart(counts_now(db))
                 last = now
@@ -346,11 +247,16 @@ def record(seconds):
 
 
 @main.command()
-def test_ha():
-    """Send a test notification to Home Assistant."""
-    require_settings("HA_URL", "HA_TOKEN")
-    notify(0, 0)
-    logger.info("Sent Home Assistant test notification")
+@click.option("--host", envvar="API_HOST", default="127.0.0.1", show_default=True, help="Local address to bind.")
+@click.option("--port", envvar="API_PORT", default=8765, type=click.IntRange(1, 65535), show_default=True)
+def serve(host, port):
+    """Serve the authenticated Pigwatch API for Home Assistant."""
+    import uvicorn
+
+    from pigwatch.api import create_app
+
+    require_settings("API_KEY")
+    uvicorn.run(create_app(os.environ["API_KEY"]), host=host, port=port, access_log=False)
 
 
 def read_areas():
@@ -390,8 +296,8 @@ def tracking_config(coats, infrared, profiles):
 @main.command()
 @detector_options
 def run(coats, infrared, profiles):
-    """Monitor the live camera and send pad notifications."""
-    require_settings("RTSP_URL", "HA_URL", "HA_TOKEN")
+    """Monitor the live camera and update pad usage."""
+    require_settings("RTSP_URL")
     monitor(tracking_config(coats, infrared, profiles))
 
 

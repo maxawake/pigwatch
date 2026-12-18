@@ -1,5 +1,5 @@
 RTSP_URL='rtsp://user:password@camera-address:554/stream2'
-HA_URL='http://homeassistant.local:8123'
-HA_TOKEN='replace-with-long-lived-access-token'
 MAX_HOURS=24
-HA_DASHBOARD=0
+API_HOST=127.0.0.1
+API_PORT=8765
+API_KEY=
